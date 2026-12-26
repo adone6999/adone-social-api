@@ -66,12 +66,14 @@ export function Layout({ children }: { children: ReactNode }) {
           <div className="hidden items-center gap-2 md:flex">
             {user ? (
               <>
-                <Link to="/dashboard" className="rounded-lg px-3 py-2 text-sm font-medium text-body hover:bg-surface hover:text-ink">Dashboard</Link>
-                <Link to="/dashboard" className="flex items-center gap-2 rounded-full border border-line py-1 pl-1 pr-3 text-sm hover:border-forest-300">
+                <Link to={user.role === 'admin' ? '/admin' : '/dashboard'} className="rounded-lg px-3 py-2 text-sm font-medium text-body hover:bg-surface hover:text-ink">
+                  {user.role === 'admin' ? 'Admin' : 'Dashboard'}
+                </Link>
+                <Link to={user.role === 'admin' ? '/admin' : '/dashboard'} className="flex items-center gap-2 rounded-full border border-line py-1 pl-1 pr-3 text-sm hover:border-forest-300">
                   <span className="flex h-7 w-7 items-center justify-center rounded-full bg-forest-700 text-xs font-semibold text-white">
                     {user.full_name.charAt(0).toUpperCase()}
                   </span>
-                  <span className="max-w-[120px] truncate font-medium text-ink">{user.full_name.split(' ')[0]}</span>
+                  <span className="max-w-[120px] truncate font-medium text-ink">{user.username || user.full_name.split(' ')[0]}</span>
                 </Link>
               </>
             ) : (
@@ -103,7 +105,9 @@ export function Layout({ children }: { children: ReactNode }) {
               {user ? (
                 <>
                   <p className="px-3 pb-1 text-xs text-mute">Signed in as {user.full_name} · {ROLE_LABELS[user.role] || user.role}</p>
-                  <Link to="/dashboard" className="rounded-lg bg-forest-700 px-3 py-2 text-center text-sm font-medium text-white">Open dashboard</Link>
+                  <Link to={user.role === 'admin' ? '/admin' : '/dashboard'} className="rounded-lg bg-forest-700 px-3 py-2 text-center text-sm font-medium text-white">
+                    {user.role === 'admin' ? 'Open admin dashboard' : 'Open dashboard'}
+                  </Link>
                 </>
               ) : (
                 <div className="flex gap-2">

@@ -106,14 +106,17 @@ export function ProfileForm({ me, onSaved }: Props) {
           <Field label="Full name" htmlFor="pf-name" error={fields.full_name} required>
             <Input id="pf-name" value={fullName} onChange={(e) => setFullName(e.target.value)} required />
           </Field>
-          <Field label="Phone number" htmlFor="pf-phone" error={fields.phone} required>
-            <Input id="pf-phone" type="tel" value={phone} onChange={(e) => setPhone(e.target.value)} required />
+          <Field label={role === 'advertiser' ? 'Phone number' : 'Phone number (optional)'} htmlFor="pf-phone" error={fields.phone} required={role === 'advertiser'}>
+            <Input id="pf-phone" type="tel" value={phone} onChange={(e) => setPhone(e.target.value)} required={role === 'advertiser'} />
           </Field>
-          <Field label="Email address" htmlFor="pf-email" hint="Contact AdOne to change your sign-in email.">
-            <Input id="pf-email" value={me.user.email} disabled />
+          <Field label="Username" htmlFor="pf-username" hint="Used to sign in. Contact AdOne to change it.">
+            <Input id="pf-username" value={me.user.username || '—'} disabled />
+          </Field>
+          <Field label="Email address" htmlFor="pf-email" hint="Optional contact email. Contact AdOne to change it.">
+            <Input id="pf-email" value={me.user.email || '—'} disabled />
           </Field>
           <Field label="Account role" htmlFor="pf-role" hint="One role per account.">
-            <Input id="pf-role" value={role === 'owner' ? 'Space owner' : role === 'influencer' ? 'Influencer / creator' : 'Advertiser'} disabled />
+            <Input id="pf-role" value={role === 'owner' ? 'Space owner' : role === 'influencer' ? 'Influencer / creator' : role === 'admin' ? 'Admin' : 'Advertiser'} disabled />
           </Field>
         </div>
       </Card>

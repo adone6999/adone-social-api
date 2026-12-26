@@ -598,3 +598,79 @@ func (h *Handler) GetPublic(c *gin.Context) {
 	}
 	response.OK(c, "ok", dto)
 }
+
+// ListAll returns every billboard regardless of active state for the admin
+// dashboard. It reuses the same scanner as public reads so DTO shape stays
+// identical.
+func (s *Service) ListAll(ctx context.Context, q string, active *bool, page, perPage int) (*Page, error) {
+	if page < 1 {
+		page = 1
+	}
+	if perPage < 1 || perPage > 100 {
+		perPage = 50
+	}
+	where := []string{"1=1"}
+	args := []any{}
+	if q = strings.TrimSpace(q); q != "" {
+		args = append(args, "%"+escapeLike(q)+"%")
+		n := len(args)
+		where = append(where, fmt.Sprintf(`(b.title ILIKE $%d ESCAPE '\' OR b.city ILIKE $%d ESCAPE '\' OR b.state ILIKE $%d ESCAPE '\' OR u.full_name ILIKE $%d ESCAPE '\' OR u.username ILIKE $%d ESCAPE '\' OR u.email ILIKE $%d ESCAPE '\')`, n, n, n, n, n, n))
+	}
+	if active != nil {
+		args = append(args, *active)
+		where = append(where, fmt.Sprintf("b.is_active = $%d", len(args)))
+	}
+	whereSQL := strings.Join(where, " AND ")
+
+	var total int
+	if err := s.pool.QueryRow(ctx, `SELECT count(*) FROM social_billboards b
+		JOIN social_users u ON u.id=b.owner_id WHERE `+whereSQL, args...).Scan(&total); err != nil {
+		return nil, err
+	}
+	args = append(args, perPage, (page-1)*perPage)
+	limitPos := len(args) - 1
+	offsetPos := len(args)
+	rows, err := s.pool.Query(ctx, `SELECT `+billboardCols+`, `+ownerCols+`
+		FROM social_billboards b
+		JOIN social_users u ON u.id=b.owner_id
+		LEFT JOIN social_profiles p ON p.user_id=u.id
+		WHERE `+whereSQL+`
+		ORDER BY b.created_at DESC
+		LIMIT $`+fmt.Sprint(limitPos)+` OFFSET $`+fmt.Sprint(offsetPos), args...)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []DTO{}
+	for rows.Next() {
+		b, err := scanBillboard(rows, true)
+		if err != nil {
+			return nil, err
+		}
+		items = append(items, b.ToDTO(true))
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	totalPages := int(math.Ceil(float64(total) / float64(perPage)))
+	return &Page{Items: items, Page: page, PerPage: perPage, Total: total, TotalPages: totalPages}, nil
+}
+
+// ListAllByOwner returns every billboard (active or hidden) for one owner.
+func (s *Service) ListAllByOwner(ctx context.Context, ownerID int64) ([]DTO, error) {
+	rows, err := s.pool.Query(ctx, `SELECT `+billboardCols+` FROM social_billboards b
+		WHERE b.owner_id=$1 ORDER BY b.created_at DESC`, ownerID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := []DTO{}
+	for rows.Next() {
+		b, err := scanBillboard(rows, false)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, b.ToDTO(false))
+	}
+	return out, rows.Err()
+}

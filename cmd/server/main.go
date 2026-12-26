@@ -16,6 +16,7 @@ import (
 	"github.com/gin-gonic/gin"
 	"github.com/joho/godotenv"
 
+	"github.com/adone/adone-social-api/internal/admin"
 	"github.com/adone/adone-social-api/internal/auth"
 	"github.com/adone/adone-social-api/internal/billboard"
 	"github.com/adone/adone-social-api/internal/config"
@@ -130,6 +131,20 @@ func main() {
 	authRepo := auth.NewRepository(pool)
 	tm := auth.NewTokenManager(cfg.JWTSecret)
 	authSvc := auth.NewService(authRepo, tm, mailer, cfg.OTPPepper, cfg.ExposeDevOTP, log)
+	if cfg.AdminUsername != "" && cfg.AdminPassword != "" {
+		created, err := authSvc.BootstrapAdmin(ctx, cfg.AdminUsername, cfg.AdminPassword)
+		if err != nil {
+			log.Error("admin bootstrap failed", "err", err)
+			os.Exit(1)
+		}
+		if created {
+			log.Info("bootstrap admin account created", "username", cfg.AdminUsername)
+		} else {
+			log.Info("admin account already exists; bootstrap skipped")
+		}
+	} else {
+		log.Warn("ADMIN_USERNAME/ADMIN_PASSWORD not set; skipping admin bootstrap")
+	}
 	authH := auth.NewHandler(authSvc, log)
 
 	// Profile module.
@@ -144,6 +159,10 @@ func main() {
 	// Discover / public directory.
 	discoverSvc := discover.NewService(pool, billboardSvc)
 	discoverH := discover.NewHandler(discoverSvc)
+
+	// Admin dashboard (read-only).
+	adminSvc := admin.NewService(pool, billboardSvc, log)
+	adminH := admin.NewHandler(adminSvc, log)
 
 	// Social connections.
 	socialRepo := social.NewRepository(pool)
@@ -196,6 +215,7 @@ func main() {
 		a := api.Group("/auth")
 		a.POST("/signup/request-otp", authH.SignupRequestOTP)
 		a.POST("/signup/verify", authH.SignupVerify)
+		a.POST("/signup/password", authH.SignupPassword)
 		a.POST("/login/request-otp", authH.LoginRequestOTP)
 		a.POST("/login/verify", authH.LoginVerify)
 		a.POST("/login/password", authH.LoginPassword)
@@ -223,6 +243,14 @@ func main() {
 		p.GET("/social/connect/:platform", socialH.Connect)
 		p.POST("/social/:platform/sync", socialH.Sync)
 		p.DELETE("/social/:platform", socialH.Disconnect)
+
+		// Admin dashboard — every route is admin-only.
+		adm := api.Group("/admin", auth.RequireAuth(tm), auth.RequireRole("admin"))
+		adm.GET("/overview", adminH.Overview)
+		adm.GET("/users", adminH.ListUsers)
+		adm.GET("/users/:uuid", adminH.GetUser)
+		adm.GET("/billboards", adminH.ListBillboards)
+		adm.GET("/social-accounts", adminH.ListSocialAccounts)
 	}
 
 	// Periodic sweeper for in-memory rate-limit buckets.

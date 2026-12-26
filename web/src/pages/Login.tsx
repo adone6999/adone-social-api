@@ -14,6 +14,7 @@ export function Login() {
   const from = (location.state as { from?: string } | null)?.from || '/dashboard'
 
   const [mode, setMode] = useState<Mode>('password')
+  const [identifier, setIdentifier] = useState('')
   const [email, setEmail] = useState('')
   const [password, setPassword] = useState('')
   const [code, setCode] = useState('')
@@ -37,9 +38,9 @@ export function Login() {
     e.preventDefault()
     setError(''); setFields({}); setBusy(true)
     try {
-      const auth = await api.loginPassword(email, password)
+      const auth = await api.loginPassword(identifier, password)
       signIn(auth)
-      navigate(from, { replace: true })
+      navigate(auth.user.role === 'admin' ? '/admin' : from, { replace: true })
     } catch (err) {
       handleError(err)
     } finally {
@@ -68,7 +69,7 @@ export function Login() {
     try {
       const auth = await api.loginVerify(email, code)
       signIn(auth)
-      navigate(from, { replace: true })
+      navigate(auth.user.role === 'admin' ? '/admin' : from, { replace: true })
     } catch (err) {
       handleError(err)
     } finally {
@@ -93,7 +94,7 @@ export function Login() {
 
       <Card className="p-6 sm:p-8">
         <h2 className="text-xl font-bold">Sign in</h2>
-        <p className="mt-1 text-sm text-mute">Use your email and password, or get a one-time code by email.</p>
+        <p className="mt-1 text-sm text-mute">Admins, owners and influencers sign in with a username and password. Advertisers can use an email one-time code.</p>
 
         <div className="mt-5 inline-flex w-full rounded-xl border border-line bg-surface p-1" role="tablist" aria-label="Sign in method">
           <button
@@ -103,7 +104,7 @@ export function Login() {
             onClick={() => { setMode('password'); setError(''); setFields({}) }}
             className={`flex-1 rounded-lg px-3 py-2 text-sm font-medium transition ${mode === 'password' ? 'bg-white text-ink shadow-sm' : 'text-mute hover:text-ink'}`}
           >
-            <span className="inline-flex items-center gap-1.5"><KeyRound className="h-4 w-4" aria-hidden /> Password</span>
+            <span className="inline-flex items-center gap-1.5"><KeyRound className="h-4 w-4" aria-hidden /> Username</span>
           </button>
           <button
             role="tab"
@@ -112,7 +113,7 @@ export function Login() {
             onClick={() => { setMode('otp'); setError(''); setFields({}) }}
             className={`flex-1 rounded-lg px-3 py-2 text-sm font-medium transition ${mode === 'otp' ? 'bg-white text-ink shadow-sm' : 'text-mute hover:text-ink'}`}
           >
-            <span className="inline-flex items-center gap-1.5"><Mail className="h-4 w-4" aria-hidden /> Email code</span>
+            <span className="inline-flex items-center gap-1.5"><Mail className="h-4 w-4" aria-hidden /> Email</span>
           </button>
         </div>
 
@@ -126,10 +127,10 @@ export function Login() {
 
         {mode === 'password' ? (
           <form className="mt-5 space-y-4" onSubmit={submitPassword} noValidate>
-            <Field label="Email address" htmlFor="login-email" error={fields.email} required>
+            <Field label="Username or email" htmlFor="login-identifier" error={fields.identifier || fields.username || fields.email} hint="Admins and creators use their username; advertisers can use their email." required>
               <Input
-                id="login-email" type="email" autoComplete="email" value={email}
-                onChange={(e) => setEmail(e.target.value)} placeholder="you@company.com" required
+                id="login-identifier" type="text" autoComplete="username" value={identifier}
+                onChange={(e) => setIdentifier(e.target.value)} placeholder="username or you@company.com" required
               />
             </Field>
             <Field label="Password" htmlFor="login-password" error={fields.password} required>

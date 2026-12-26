@@ -22,6 +22,7 @@ export function Signup() {
 
   const [role, setRole] = useState<Role>(roleParam && ['advertiser', 'owner', 'influencer'].includes(roleParam) ? roleParam : 'advertiser')
   const [fullName, setFullName] = useState('')
+  const [username, setUsername] = useState('')
   const [email, setEmail] = useState('')
   const [phone, setPhone] = useState('')
   const [password, setPassword] = useState('')
@@ -70,6 +71,24 @@ export function Signup() {
     }
   }
 
+  const createWithPassword = async (e: React.FormEvent) => {
+    e.preventDefault()
+    setError(''); setFields({}); setBusy(true)
+    try {
+      const auth = await api.signupPassword({
+        username: username.trim(), password, full_name: fullName.trim(),
+        phone: phone.trim() || undefined, role: role as 'owner' | 'influencer',
+        email: email.trim() || undefined, city: city.trim() || undefined, state: stateName || undefined,
+      })
+      signIn(auth)
+      navigate('/dashboard?welcome=1', { replace: true })
+    } catch (err) {
+      handleError(err)
+    } finally {
+      setBusy(false)
+    }
+  }
+
   const verify = async (e: React.FormEvent) => {
     e.preventDefault()
     setError(''); setFields({}); setBusy(true)
@@ -91,7 +110,7 @@ export function Signup() {
           <p className="text-xs font-semibold uppercase tracking-wider text-forest-600">Join AdOne Social</p>
           <h1 className="mt-2 text-3xl font-bold tracking-tight sm:text-4xl">Create your free account</h1>
           <p className="mx-auto mt-2 max-w-xl text-sm leading-relaxed text-body">
-            Pick the role that fits you best. Every account is verified by email and includes a phone number so the directory stays trustworthy.
+            Advertisers create an account with email verification. Space owners and influencers create a username and password, then add their listings or profile.
           </p>
         </div>
 
@@ -130,17 +149,27 @@ export function Signup() {
 
             {error && <Alert className="mt-5">{error}</Alert>}
 
-            <form className="mt-6 space-y-5" onSubmit={requestOTP} noValidate>
+            <form className="mt-6 space-y-5" onSubmit={role === 'advertiser' ? requestOTP : createWithPassword} noValidate>
               <div className="grid gap-5 sm:grid-cols-2">
                 <Field label="Full name" htmlFor="signup-name" error={fields.full_name} required>
                   <Input id="signup-name" autoComplete="name" value={fullName} onChange={(e) => setFullName(e.target.value)} placeholder="Your full name" required />
                 </Field>
-                <Field label="Phone number" htmlFor="signup-phone" error={fields.phone} hint="With country code if outside India." required>
-                  <Input id="signup-phone" type="tel" autoComplete="tel" value={phone} onChange={(e) => setPhone(e.target.value)} placeholder="+91 98765 43210" required />
+                <Field label={role === 'advertiser' ? 'Phone number' : 'Phone number (optional)'} htmlFor="signup-phone" error={fields.phone} hint="With country code if outside India." required={role === 'advertiser'}>
+                  <Input id="signup-phone" type="tel" autoComplete="tel" value={phone} onChange={(e) => setPhone(e.target.value)} placeholder="+91 98765 43210" required={role === 'advertiser'} />
                 </Field>
               </div>
-              <Field label="Email address" htmlFor="signup-email" error={fields.email} hint="We will email a 6-digit verification code." required>
-                <Input id="signup-email" type="email" autoComplete="email" value={email} onChange={(e) => setEmail(e.target.value)} placeholder="you@company.com" required />
+              {role !== 'advertiser' && (
+                <Field label="Username" htmlFor="signup-username" error={fields.username} hint="3–30 lowercase letters, numbers, dot, dash or underscore. Used to sign in." required>
+                  <Input id="signup-username" autoComplete="username" value={username} onChange={(e) => setUsername(e.target.value)} placeholder="e.g. chennai.owner" required />
+                </Field>
+              )}
+              <Field
+                label={role === 'advertiser' ? 'Email address' : 'Email address (optional)'}
+                htmlFor="signup-email" error={fields.email}
+                hint={role === 'advertiser' ? 'We will email a 6-digit verification code.' : 'Optional — used for contact only; you sign in with your username.'}
+                required={role === 'advertiser'}
+              >
+                <Input id="signup-email" type="email" autoComplete="email" value={email} onChange={(e) => setEmail(e.target.value)} placeholder="you@company.com" required={role === 'advertiser'} />
               </Field>
               <div className="grid gap-5 sm:grid-cols-2">
                 <Field label="City" htmlFor="signup-city" error={fields.city}>
@@ -153,8 +182,13 @@ export function Signup() {
                   </Select>
                 </Field>
               </div>
-              <Field label="Password (optional)" htmlFor="signup-password" error={fields.password} hint="At least 8 characters. Adds email + password sign in alongside email codes.">
-                <Input id="signup-password" type="password" autoComplete="new-password" value={password} onChange={(e) => setPassword(e.target.value)} placeholder="Create a password" />
+              <Field
+                label={role === 'advertiser' ? 'Password (optional)' : 'Password'}
+                htmlFor="signup-password" error={fields.password}
+                hint={role === 'advertiser' ? 'At least 8 characters. Adds email + password sign in alongside email codes.' : 'At least 8 characters. You will sign in with your username and this password.'}
+                required={role !== 'advertiser'}
+              >
+                <Input id="signup-password" type="password" autoComplete="new-password" value={password} onChange={(e) => setPassword(e.target.value)} placeholder="Create a password" required={role !== 'advertiser'} />
               </Field>
 
               <div className="rounded-xl bg-surface px-4 py-3 text-xs leading-relaxed text-mute">
@@ -165,7 +199,7 @@ export function Signup() {
               </div>
 
               <Button type="submit" size="lg" className="w-full" loading={busy}>
-                Send verification code
+                {role === 'advertiser' ? 'Send verification code' : 'Create account'}
               </Button>
               <p className="text-center text-xs text-mute">
                 Joining as {roleInfo.title.toLowerCase()}. You can only have one role per account.

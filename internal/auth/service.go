@@ -29,6 +29,7 @@ const (
 var (
 	ErrNotFound       = errors.New("auth: not found")
 	ErrEmailExists    = errors.New("auth: email already exists")
+	ErrUsernameExists = errors.New("auth: username already exists")
 	ErrOTPNotFound    = errors.New("auth: otp not found")
 	ErrInvalidSession = errors.New("auth: invalid session")
 	ErrSuspended      = errors.New("auth: account suspended")
@@ -52,9 +53,15 @@ func fieldErr(fields map[string]string) *AppError {
 
 var emailPattern = regexp.MustCompile(`^[a-z0-9.!#$%&'*+/=?^_` + "`" + `{|}~-]+@[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)+$`)
 
+var usernamePattern = regexp.MustCompile(`^[a-z0-9][a-z0-9_.-]{2,29}$`)
+
 func normalizeEmail(s string) string { return strings.ToLower(strings.TrimSpace(s)) }
 
 func validEmail(s string) bool { return len(s) <= 320 && emailPattern.MatchString(s) }
+
+func normalizeUsername(s string) string { return strings.ToLower(strings.TrimSpace(s)) }
+
+func validUsername(s string) bool { return usernamePattern.MatchString(s) }
 
 func normalizePhone(s string) (string, bool) {
 	s = strings.TrimSpace(s)
@@ -108,6 +115,103 @@ func NewService(repo *Repository, tm *TokenManager, mailer mail.Mailer, pepper s
 		log:          log,
 		dummyHash:    dummy,
 	}
+}
+
+// SignupPassword creates an owner or influencer account from a username and
+// password. Advertisers stay on email verification; admin accounts are created
+// only by the bootstrap environment variables.
+func (s *Service) SignupPassword(ctx context.Context, req SignupPasswordRequest) (*AuthResponse, error) {
+	username := normalizeUsername(req.Username)
+	fields := map[string]string{}
+	if !validUsername(username) {
+		fields["username"] = "Use 3–30 characters: letters, numbers, dot, dash or underscore."
+	} else if username == "admin" {
+		fields["username"] = "That username is reserved. Choose another."
+	}
+	req.FullName = strings.TrimSpace(req.FullName)
+	if l := len([]rune(req.FullName)); l < 2 || l > 120 {
+		fields["full_name"] = "Enter your full name (2–120 characters)."
+	}
+	req.Role = strings.ToLower(strings.TrimSpace(req.Role))
+	if req.Role != "owner" && req.Role != "influencer" {
+		fields["role"] = "Choose space owner or influencer. Advertisers sign up with email."
+	}
+	if msg := validatePassword(req.Password); msg != "" {
+		fields["password"] = msg
+	}
+	phone := ""
+	if strings.TrimSpace(req.Phone) != "" {
+		v, ok := normalizePhone(req.Phone)
+		if !ok {
+			fields["phone"] = "Enter a valid phone number with country code if outside India."
+		} else {
+			phone = v
+		}
+	}
+	email := normalizeEmail(req.Email)
+	if email != "" && !validEmail(email) {
+		fields["email"] = "Enter a valid email address."
+	}
+	req.City = strings.TrimSpace(req.City)
+	req.State = strings.TrimSpace(req.State)
+	if len(req.City) > 100 {
+		fields["city"] = "City is too long."
+	}
+	if len(req.State) > 100 {
+		fields["state"] = "State is too long."
+	}
+	if len(fields) > 0 {
+		return nil, fieldErr(fields)
+	}
+
+	if _, err := s.repo.ByUsername(ctx, username); err == nil {
+		return nil, &AppError{Status: http.StatusConflict, Message: "That username is already taken. Choose another.", Fields: map[string]string{"username": "This username is already taken."}}
+	} else if !errors.Is(err, ErrNotFound) {
+		return nil, err
+	}
+	if email != "" {
+		if _, err := s.repo.ByEmail(ctx, email); err == nil {
+			return nil, &AppError{Status: http.StatusConflict, Message: "An account with this email already exists. Sign in instead.", Fields: map[string]string{"email": "This email is already registered."}}
+		} else if !errors.Is(err, ErrNotFound) {
+			return nil, err
+		}
+	}
+
+	hash, err := bcrypt.GenerateFromPassword([]byte(req.Password), bcrypt.DefaultCost)
+	if err != nil {
+		return nil, fmt.Errorf("auth: hash password: %w", err)
+	}
+	u, err := s.repo.CreatePasswordUser(ctx, PasswordSignupPayload{
+		Username: username, Email: email, Phone: phone, Role: req.Role,
+		FullName: req.FullName, PasswordHash: string(hash), City: req.City, State: req.State,
+	})
+	if errors.Is(err, ErrUsernameExists) {
+		return nil, &AppError{Status: http.StatusConflict, Message: "That username is already taken. Choose another.", Fields: map[string]string{"username": "This username is already taken."}}
+	}
+	if errors.Is(err, ErrEmailExists) {
+		return nil, &AppError{Status: http.StatusConflict, Message: "An account with this email already exists. Sign in instead.", Fields: map[string]string{"email": "This email is already registered."}}
+	}
+	if err != nil {
+		return nil, err
+	}
+	return s.issueTokens(ctx, u, "", "")
+}
+
+// BootstrapAdmin creates the initial admin account from env when no admin
+// exists yet. Existing admins are never overwritten.
+func (s *Service) BootstrapAdmin(ctx context.Context, username, password string) (bool, error) {
+	username = normalizeUsername(username)
+	if !validUsername(username) {
+		return false, fmt.Errorf("auth: ADMIN_USERNAME must be 3–30 lowercase letters, numbers, dot, dash or underscore")
+	}
+	if msg := validatePassword(password); msg != "" {
+		return false, fmt.Errorf("auth: ADMIN_PASSWORD: %s", msg)
+	}
+	hash, err := bcrypt.GenerateFromPassword([]byte(password), bcrypt.DefaultCost)
+	if err != nil {
+		return false, fmt.Errorf("auth: hash admin password: %w", err)
+	}
+	return s.repo.EnsureAdmin(ctx, username, string(hash), "AdOne Admin")
 }
 
 func (s *Service) RequestSignupOTP(ctx context.Context, req SignupRequest) (*OTPRequestedResponse, error) {
@@ -348,10 +452,16 @@ func (s *Service) VerifyLoginOTP(ctx context.Context, req VerifyOTPRequest) (*Au
 }
 
 func (s *Service) LoginPassword(ctx context.Context, req LoginPasswordRequest) (*AuthResponse, error) {
-	email := normalizeEmail(req.Email)
+	identifier := strings.TrimSpace(req.Identifier)
+	if identifier == "" {
+		identifier = strings.TrimSpace(req.Username)
+	}
+	if identifier == "" {
+		identifier = strings.TrimSpace(req.Email)
+	}
 	fields := map[string]string{}
-	if !validEmail(email) {
-		fields["email"] = "Enter a valid email address."
+	if identifier == "" {
+		fields["identifier"] = "Enter your username or email address."
 	}
 	if req.Password == "" {
 		fields["password"] = "Enter your password."
@@ -359,18 +469,37 @@ func (s *Service) LoginPassword(ctx context.Context, req LoginPasswordRequest) (
 	if len(fields) > 0 {
 		return nil, fieldErr(fields)
 	}
-	u, err := s.repo.ByEmail(ctx, email)
+
+	isEmail := strings.Contains(identifier, "@")
+	var u *User
+	var err error
+	if isEmail {
+		email := normalizeEmail(identifier)
+		if !validEmail(email) {
+			return nil, fieldErr(map[string]string{"identifier": "Enter a valid email address."})
+		}
+		u, err = s.repo.ByEmail(ctx, email)
+	} else {
+		username := normalizeUsername(identifier)
+		u, err = s.repo.ByUsername(ctx, username)
+	}
 	if errors.Is(err, ErrNotFound) || (err == nil && (u.PasswordHash == nil || *u.PasswordHash == "")) {
 		// Compare against a dummy hash so a missing account and a wrong password
 		// take similar time.
 		_ = bcrypt.CompareHashAndPassword(s.dummyHash, []byte(req.Password))
-		return nil, &AppError{Status: http.StatusUnauthorized, Message: "Invalid email or password."}
+		if isEmail {
+			return nil, &AppError{Status: http.StatusUnauthorized, Message: "Invalid email or password."}
+		}
+		return nil, &AppError{Status: http.StatusUnauthorized, Message: "Invalid username or password."}
 	}
 	if err != nil {
 		return nil, err
 	}
 	if err := bcrypt.CompareHashAndPassword([]byte(*u.PasswordHash), []byte(req.Password)); err != nil {
-		return nil, &AppError{Status: http.StatusUnauthorized, Message: "Invalid email or password."}
+		if isEmail {
+			return nil, &AppError{Status: http.StatusUnauthorized, Message: "Invalid email or password."}
+		}
+		return nil, &AppError{Status: http.StatusUnauthorized, Message: "Invalid username or password."}
 	}
 	if u.Status != "active" {
 		return nil, &AppError{Status: http.StatusForbidden, Message: "This account is suspended. Contact support."}

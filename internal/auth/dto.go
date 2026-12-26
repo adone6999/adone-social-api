@@ -12,14 +12,31 @@ type SignupRequest struct {
 	State    string `json:"state"`
 }
 
+// SignupPasswordRequest creates an owner or influencer account directly from
+// a username and password (no email OTP).
+type SignupPasswordRequest struct {
+	Username string `json:"username"`
+	Password string `json:"password"`
+	FullName string `json:"full_name"`
+	Phone    string `json:"phone"`
+	Role     string `json:"role"`
+	Email    string `json:"email"`
+	City     string `json:"city"`
+	State    string `json:"state"`
+}
+
 type VerifyOTPRequest struct {
 	Email string `json:"email"`
 	Code  string `json:"code"`
 }
 
+// LoginPasswordRequest accepts a username or an email in any of the fields so
+// existing email+password clients keep working while the UI sends `identifier`.
 type LoginPasswordRequest struct {
-	Email    string `json:"email"`
-	Password string `json:"password"`
+	Identifier string `json:"identifier"`
+	Username   string `json:"username"`
+	Email      string `json:"email"`
+	Password   string `json:"password"`
 }
 
 type RefreshRequest struct {
@@ -33,6 +50,7 @@ type ChangePasswordRequest struct {
 
 type UserDTO struct {
 	UUID          string    `json:"uuid"`
+	Username      string    `json:"username"`
 	Email         string    `json:"email"`
 	Phone         string    `json:"phone"`
 	Role          string    `json:"role"`

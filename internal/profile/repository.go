@@ -73,9 +73,9 @@ func (r *Repository) UpdateUserIdentity(ctx context.Context, userID int64, fullN
 
 func (r *Repository) UserByID(ctx context.Context, userID int64) (*auth.User, error) {
 	var u auth.User
-	err := r.pool.QueryRow(ctx, `SELECT id, uuid::text, email, phone, role, full_name, status, password_hash, email_verified_at, created_at
+	err := r.pool.QueryRow(ctx, `SELECT id, uuid::text, COALESCE(username, ''), COALESCE(email, ''), COALESCE(phone, ''), role, full_name, status, password_hash, email_verified_at, created_at
 		FROM social_users WHERE id=$1`, userID).Scan(
-		&u.ID, &u.UUID, &u.Email, &u.Phone, &u.Role, &u.FullName, &u.Status,
+		&u.ID, &u.UUID, &u.Username, &u.Email, &u.Phone, &u.Role, &u.FullName, &u.Status,
 		&u.PasswordHash, &u.EmailVerifiedAt, &u.CreatedAt)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return nil, ErrNotFound

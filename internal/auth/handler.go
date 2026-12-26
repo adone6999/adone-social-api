@@ -122,6 +122,24 @@ func (h *Handler) SignupVerify(c *gin.Context) {
 	response.Created(c, "Account created. Welcome to AdOne.", res)
 }
 
+func (h *Handler) SignupPassword(c *gin.Context) {
+	if !h.otpRL.Allow("signup-pw:" + h.clientIP(c)) {
+		response.TooManyRequestsRetry(c, "Too many requests. Please wait a moment and try again.", 60)
+		return
+	}
+	var req SignupPasswordRequest
+	if err := c.ShouldBindJSON(&req); err != nil {
+		response.BadRequest(c, "Invalid request body.")
+		return
+	}
+	res, err := h.svc.SignupPassword(c.Request.Context(), req)
+	if err != nil {
+		h.fail(c, err)
+		return
+	}
+	response.Created(c, "Account created. Welcome to AdOne.", res)
+}
+
 func (h *Handler) LoginRequestOTP(c *gin.Context) {
 	if !h.otpRL.Allow("login:" + h.clientIP(c)) {
 		response.TooManyRequestsRetry(c, "Too many requests. Please wait a moment and try again.", 60)

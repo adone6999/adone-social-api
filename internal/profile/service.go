@@ -92,19 +92,25 @@ func (s *Service) Update(ctx context.Context, claims *auth.Claims, req UpdateReq
 	}
 	if req.Phone != nil {
 		v := strings.TrimSpace(*req.Phone)
-		var b strings.Builder
-		plus := strings.HasPrefix(v, "+")
-		for _, r := range v {
-			if r >= '0' && r <= '9' {
-				b.WriteRune(r)
-			}
-		}
-		if len(b.String()) < 10 || len(b.String()) > 15 {
-			fields["phone"] = "Enter a valid phone number."
-		} else if plus {
-			newPhone = "+" + b.String()
+		if v == "" && u.Role != "advertiser" {
+			// Phone is optional for owners and influencers; advertisers keep it
+			// required because it is how AdOne follows up on inquiries.
+			newPhone = ""
 		} else {
-			newPhone = b.String()
+			var b strings.Builder
+			plus := strings.HasPrefix(v, "+")
+			for _, r := range v {
+				if r >= '0' && r <= '9' {
+					b.WriteRune(r)
+				}
+			}
+			if len(b.String()) < 10 || len(b.String()) > 15 {
+				fields["phone"] = "Enter a valid phone number."
+			} else if plus {
+				newPhone = "+" + b.String()
+			} else {
+				newPhone = b.String()
+			}
 		}
 	}
 

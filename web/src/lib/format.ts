@@ -63,6 +63,7 @@ export const ROLE_LABELS: Record<string, string> = {
   advertiser: 'Advertiser',
   owner: 'Space owner',
   influencer: 'Influencer / creator',
+  admin: 'Admin',
 }
 
 export const PLATFORM_LABELS: Record<string, string> = {

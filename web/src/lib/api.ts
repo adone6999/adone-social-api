@@ -1,6 +1,6 @@
 import type {
-  AuthResponse, Billboard, BillboardInput, Catalog, InfluencerCard, MeResponse, Paged,
-  Profile, PublicProfile, SocialAccount, SocialStatus, User,
+  AdminOverview, AdminSocialAccount, AdminUser, AuthResponse, Billboard, BillboardInput, Catalog,
+  InfluencerCard, MeResponse, Paged, Profile, PublicProfile, SocialAccount, SocialStatus, User,
 } from './types'
 
 const STORAGE_KEY = 'adone_social_auth'
@@ -159,12 +159,16 @@ export const api = {
   }) => request<{ message: string; expires_in: number; dev_code?: string }>('/api/v1/auth/signup/request-otp', { method: 'POST', body }).then((r) => r.data),
   signupVerify: (email: string, code: string) =>
     request<AuthResponse>('/api/v1/auth/signup/verify', { method: 'POST', body: { email, code } }).then((r) => r.data),
+  signupPassword: (body: {
+    username: string; password: string; full_name: string; phone?: string;
+    role: 'owner' | 'influencer'; email?: string; city?: string; state?: string
+  }) => request<AuthResponse>('/api/v1/auth/signup/password', { method: 'POST', body }).then((r) => r.data),
   loginRequestOTP: (email: string) =>
     request<{ message: string; expires_in: number; dev_code?: string }>('/api/v1/auth/login/request-otp', { method: 'POST', body: { email } }).then((r) => r.data),
   loginVerify: (email: string, code: string) =>
     request<AuthResponse>('/api/v1/auth/login/verify', { method: 'POST', body: { email, code } }).then((r) => r.data),
-  loginPassword: (email: string, password: string) =>
-    request<AuthResponse>('/api/v1/auth/login/password', { method: 'POST', body: { email, password } }).then((r) => r.data),
+  loginPassword: (identifier: string, password: string) =>
+    request<AuthResponse>('/api/v1/auth/login/password', { method: 'POST', body: { identifier, password } }).then((r) => r.data),
   refresh: (refresh_token: string) =>
     request<AuthResponse>('/api/v1/auth/refresh', { method: 'POST', body: { refresh_token } }).then((r) => r.data),
   logout: (refresh_token: string) =>
@@ -192,4 +196,13 @@ export const api = {
     request<SocialAccount>(`/api/v1/social/${platform}/sync`, { method: 'POST', auth: true }).then((r) => r.data),
   socialDisconnect: (platform: string) =>
     request<void>(`/api/v1/social/${platform}`, { method: 'DELETE', auth: true }),
+
+  // Admin dashboard (admin role only)
+  adminOverview: () => request<AdminOverview>('/api/v1/admin/overview', { auth: true }).then((r) => r.data),
+  adminUsers: (params: Record<string, string | number | undefined | null>) =>
+    request<AdminUser[]>(`/api/v1/admin/users${qs(params)}`, { auth: true }).then((r) => ({ items: r.data, meta: r.meta || {} }) as Paged<AdminUser>),
+  adminUser: (uuid: string) => request<AdminUser>(`/api/v1/admin/users/${uuid}`, { auth: true }).then((r) => r.data),
+  adminBillboards: (params: Record<string, string | number | undefined | null>) =>
+    request<Billboard[]>(`/api/v1/admin/billboards${qs(params)}`, { auth: true }).then((r) => ({ items: r.data, meta: r.meta || {} }) as Paged<Billboard>),
+  adminSocialAccounts: () => request<AdminSocialAccount[]>('/api/v1/admin/social-accounts', { auth: true }).then((r) => r.data),
 }

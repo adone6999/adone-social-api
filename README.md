@@ -26,17 +26,25 @@ prefix, created by an embedded migration on boot.
 
 ### Accounts and authentication
 
-- One role per account: `advertiser`, `owner`, `influencer`.
-- **Email OTP** signup and login (6-digit codes, 10 minute expiry, hashed with
-  HMAC using `OTP_PEPPER`).
-- **Email + password** login (bcrypt), optional at signup, and can be set later
-  from the dashboard (Account tab).
-- **Phone number is required for every account.**
-- JWT access tokens (1 hour) + rotating opaque refresh tokens stored hashed in
-  `social_sessions` (30 days). Refresh tokens are single-use.
+- One role per account: `advertiser`, `owner`, `influencer`, `admin`.
+- **Owners and influencers** sign up and log in with a **username + password**.
+  Email and phone are optional profile details for these roles.
+- **Advertisers** sign up and log in with **email OTP** (6-digit codes, 10
+  minute expiry, hashed with HMAC using `OTP_PEPPER`). An advertiser can also
+  set a password and sign in with email + password; phone is required.
+- **Admin** has no public signup and no email login. One admin account is
+  bootstrapped from `ADMIN_USERNAME` + `ADMIN_PASSWORD` on boot when no admin
+  exists, and signs in with username + password. The admin dashboard
+  (`/admin`) is read-only and shows all users, profiles, billboards, connected
+  social accounts and metric snapshots.
+- Passwords use bcrypt (8–72 characters). Login accepts a username or an email
+  as `identifier`.
+- JWT access tokens (1 hour, claims `uid`, `uuid`, `role`, `email`) + rotating
+  opaque refresh tokens stored hashed in `social_sessions` (30 days). Refresh
+  tokens are single-use.
 - In development without a mail provider the OTP is returned as `dev_code` so
   local testing works; `APP_ENV=production` forces this off and requires SMTP or
-  Resend.
+  Resend for advertiser email login.
 
 ### Static billboards (owners)
 
@@ -154,13 +162,17 @@ cd web && npm run lint && npm run build
 2. Project Settings → Database → Connection string → **Session pooler** (or
    Transaction pooler) and copy the URI. Add `?sslmode=require` if not present.
 3. Put it in `DATABASE_URL` (Render env var in production).
-4. Start the service. With `AUTO_MIGRATE=true` (default) it applies
-   `internal/database/sql/0001_init.sql` inside a transaction guarded by a
-   Postgres advisory lock and records it in `social_schema_migrations`.
+4. Start the service. With `AUTO_MIGRATE=true` (default) it applies the
+   embedded `internal/database/sql/*.sql` migrations in order (currently
+   `0001_init.sql` and `0002_username_admin.sql`) inside transactions guarded
+   by a Postgres advisory lock, and records each filename in
+   `social_schema_migrations`.
 5. Verify the tables exist: `social_users`, `social_profiles`,
    `social_sessions`, `social_otp_codes`, `social_billboards`,
    `social_connected_accounts`, `social_metric_snapshots`,
    `social_oauth_states`, and the migration ledger `social_schema_migrations`.
+   `0002_username_admin.sql` makes `email` nullable, adds unique
+   case-insensitive `username`, and allows the `admin` role.
 
 Nothing outside the `social_*` tables is read or written. If you use a
 dedicated Supabase project for this service, the schema is still namespaced for
@@ -170,7 +182,7 @@ clarity.
 
 | Table | Purpose |
 |---|---|
-| `social_users` | Account identity: email, phone, role, bcrypt password hash, status |
+| `social_users` | Account identity: nullable email, unique username, phone, role (`advertiser`/`owner`/`influencer`/`admin`), bcrypt password hash, status |
 | `social_profiles` | Public profile fields per role: display/company name, bio, location, website, categories, languages, collaboration types, rates, `is_listed` |
 | `social_sessions` | Hashed refresh tokens, rotating, revocable |
 | `social_otp_codes` | Hashed one-time codes with pending signup payload |
@@ -320,6 +332,8 @@ SPA at all when GitHub Pages hosts it.
    JWT_SECRET=<openssl rand -hex 32>
    OTP_PEPPER=<openssl rand -hex 32>
    TOKEN_ENC_KEY=<openssl rand -base64 32>
+   ADMIN_USERNAME=admin                   # set both to bootstrap the admin account
+   ADMIN_PASSWORD=<strong-password>
    RESEND_API_KEY=...                     # and SMTP_FROM_EMAIL; or use SMTP_* instead
    SMTP_FROM_EMAIL=noreply@adoneads.in
    META_APP_ID=...
@@ -328,6 +342,10 @@ SPA at all when GitHub Pages hosts it.
    YOUTUBE_CLIENT_ID=...
    YOUTUBE_CLIENT_SECRET=...
    ```
+   `ADMIN_USERNAME`/`ADMIN_PASSWORD` are paired: setting one without the other
+   fails config validation. The admin is created once (username `admin` is
+   reserved); later env changes do not overwrite its password. Change it via
+   the account password endpoint if needed. Leave both unset to skip bootstrap.
    `CORS_ALLOWED_ORIGINS` must be the exact browser origin of the GitHub Pages
    site (scheme + host, no trailing slash, no path), otherwise the browser
    blocks API calls. `APP_BASE_URL` is where OAuth callbacks redirect the
@@ -384,11 +402,12 @@ Authenticated routes use `Authorization: Bearer <access_token>`.
 
 | Method | Path | Description |
 |---|---|---|
-| `POST` | `/api/v1/auth/signup/request-otp` | Start signup; validates and emails a 6-digit code |
+| `POST` | `/api/v1/auth/signup/password` | Username + password signup (owner/influencer only) |
+| `POST` | `/api/v1/auth/signup/request-otp` | Start advertiser email signup; validates and emails a 6-digit code |
 | `POST` | `/api/v1/auth/signup/verify` | Verify code, create account, return tokens |
-| `POST` | `/api/v1/auth/login/request-otp` | Email a login code |
+| `POST` | `/api/v1/auth/login/request-otp` | Email a login code (advertisers) |
 | `POST` | `/api/v1/auth/login/verify` | Verify code, return tokens |
-| `POST` | `/api/v1/auth/login/password` | Email + password sign in |
+| `POST` | `/api/v1/auth/login/password` | Username/email + password sign in |
 | `POST` | `/api/v1/auth/refresh` | Rotate refresh token, return new token pair |
 | `POST` | `/api/v1/auth/logout` | Revoke a refresh token |
 | `PATCH` | `/api/v1/auth/change-password` | Set/change password (authenticated) |
@@ -410,6 +429,20 @@ Authenticated routes use `Authorization: Bearer <access_token>`.
 | `POST` | `/api/v1/social/:platform/sync` | Refresh profile/media/analytics |
 | `DELETE` | `/api/v1/social/:platform` | Disconnect and delete stored tokens |
 
+### Admin (role `admin` only)
+
+All admin routes require a bearer token whose role is `admin`. They are
+read-only and never return password hashes or OAuth access/refresh tokens —
+only `has_password` / `has_access_token` booleans.
+
+| Method | Path | Description |
+|---|---|---|
+| `GET` | `/api/v1/admin/overview` | Counts of users, profiles, billboards, social accounts, snapshots |
+| `GET` | `/api/v1/admin/users` | Paginated all users with roles, profiles, billboard counts and connected accounts |
+| `GET` | `/api/v1/admin/users/:uuid` | Full user detail: profile, billboards, social accounts and metric snapshots |
+| `GET` | `/api/v1/admin/billboards` | All billboards including inactive, with owner info and search/filter/pagination |
+| `GET` | `/api/v1/admin/social-accounts` | All connected social accounts with owner info (no tokens) |
+
 ---
 
 ## Project layout
@@ -418,10 +451,11 @@ Authenticated routes use `Authorization: Bearer <access_token>`.
 adone-social-api/
 ├── cmd/server/main.go          # wiring, middleware, SPA fallback, graceful shutdown
 ├── internal/
-│   ├── auth/                   # OTP + password auth, sessions, JWT, middleware, rate limits
+│   ├── admin/                  # read-only admin dashboard API (users, billboards, socials)
+│   ├── auth/                   # username/password + OTP auth, sessions, JWT, role middleware
 │   ├── catalog/                # controlled vocabularies (role, categories, languages...)
 │   ├── config/                 # env loading + production validation
-│   ├── database/               # pgx pool, embedded migrations, 0001_init.sql
+│   ├── database/               # pgx pool, embedded migrations (0001, 0002)
 │   ├── discover/               # public influencer search, public profiles, catalog, stats
 │   ├── billboard/              # owner billboard CRUD + public search
 │   ├── profile/                # profile read/update
@@ -458,5 +492,8 @@ adone-social-api/
   `securityHeaders()` in `cmd/server/main.go`.
 - **Health check semantics:** `/health` returns 503 if the database ping fails,
   so Render will not route traffic to an instance that cannot read Postgres.
+- **Admin bootstrap:** `ADMIN_USERNAME`/`ADMIN_PASSWORD` create the single
+  admin account on first boot if none exists. Admin logs in with username +
+  password at the normal login screen and lands on `/admin`.
 - **Legal pages:** linked to the main AdOne site at `https://adoneads.in/`
   (`/privacy-policy`, `/terms-of-service`, `/data-deletion`).

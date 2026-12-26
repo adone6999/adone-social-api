@@ -39,3 +39,24 @@ func Current(c *gin.Context) (*Claims, bool) {
 	claims, ok := v.(*Claims)
 	return claims, ok && claims != nil
 }
+
+// RequireRole rejects authenticated callers whose token role is not in the
+// allowed set. It must run after RequireAuth.
+func RequireRole(roles ...string) gin.HandlerFunc {
+	allowed := make(map[string]bool, len(roles))
+	for _, r := range roles {
+		allowed[r] = true
+	}
+	return func(c *gin.Context) {
+		claims, ok := Current(c)
+		if !ok {
+			response.Unauthorized(c, "authentication required")
+			return
+		}
+		if !allowed[claims.Role] {
+			response.Forbidden(c, "You do not have access to this resource.")
+			return
+		}
+		c.Next()
+	}
+}

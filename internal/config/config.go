@@ -50,6 +50,11 @@ type Config struct {
 	// ExposeDevOTP returns the code in the API response so local development
 	// works without a mail provider. Forced false in production.
 	ExposeDevOTP bool
+
+	// AdminUsername / AdminPassword bootstrap the one initial admin account on
+	// first boot when no admin exists. Leave empty to skip bootstrap.
+	AdminUsername string
+	AdminPassword string
 }
 
 func (c *Config) IsProduction() bool {
@@ -94,6 +99,8 @@ func Load() (*Config, error) {
 		SMTPFrom:             strings.TrimSpace(os.Getenv("SMTP_FROM_EMAIL")),
 		SMTPFromName:         env("SMTP_FROM_NAME", "AdOne"),
 		ResendAPIKey:         strings.TrimSpace(os.Getenv("RESEND_API_KEY")),
+		AdminUsername:        strings.TrimSpace(os.Getenv("ADMIN_USERNAME")),
+		AdminPassword:        os.Getenv("ADMIN_PASSWORD"),
 	}
 	if c.AppBaseURL == "" {
 		c.AppBaseURL = c.PublicBaseURL
@@ -179,6 +186,9 @@ func Load() (*Config, error) {
 		c.ExposeDevOTP = b
 	} else {
 		c.ExposeDevOTP = !c.IsProduction()
+	}
+	if (c.AdminUsername == "") != (c.AdminPassword == "") {
+		return nil, errors.New("config: set ADMIN_USERNAME and ADMIN_PASSWORD together (or leave both empty)")
 	}
 	if c.IsProduction() {
 		c.ExposeDevOTP = false

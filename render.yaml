@@ -42,6 +42,11 @@ services:
         sync: false
       - key: TOKEN_ENC_KEY
         sync: false
+      # Admin bootstrap — set both to create the admin account on first boot.
+      - key: ADMIN_USERNAME
+        sync: false
+      - key: ADMIN_PASSWORD
+        sync: false
       # Email — set either RESEND_API_KEY or the SMTP_* group.
       - key: RESEND_API_KEY
         sync: false

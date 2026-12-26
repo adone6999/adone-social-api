@@ -52,7 +52,7 @@ export function Dashboard() {
     }
   }, [navigate, signOut, updateUser])
 
-  useEffect(() => { if (user) void loadMe() }, [user?.uuid, loadMe])
+  useEffect(() => { if (user && user.role !== 'admin') void loadMe() }, [user?.uuid, user?.role, loadMe])
 
   const loadBillboards = useCallback(async () => {
     setBbLoading(true)
@@ -133,6 +133,9 @@ export function Dashboard() {
   if (!user) {
     return <Navigate to="/login" replace state={{ from: location.pathname + location.search }} />
   }
+  if (user.role === 'admin') {
+    return <Navigate to="/admin" replace />
+  }
 
   if (loading) return <div className="container-page py-16"><Spinner label="Loading your dashboard…" /></div>
 
@@ -157,7 +160,9 @@ export function Dashboard() {
             <div>
               <p className="text-xs font-semibold uppercase tracking-wider text-forest-600">{ROLE_LABELS[me.user.role]} dashboard</p>
               <h1 className="mt-1 text-2xl font-bold tracking-tight sm:text-3xl">Hi, {me.user.full_name.split(' ')[0]}</h1>
-              <p className="mt-1 text-sm text-mute">{me.user.email} · {me.user.phone}</p>
+              <p className="mt-1 text-sm text-mute">
+                {[me.user.username ? `@${me.user.username}` : '', me.user.email, me.user.phone].filter(Boolean).join(' · ')}
+              </p>
             </div>
             <div className="flex flex-wrap items-center gap-2">
               {me.user.role !== 'advertiser' && (
@@ -459,7 +464,9 @@ function AccountTab({
   }
 
   const signedInWithPassword = me.user.has_password
-  const providerLabel = signedInWithPassword ? 'Email and password' : 'Email one-time code'
+  const providerLabel = signedInWithPassword
+    ? (me.user.username ? 'Username and password' : 'Email and password')
+    : 'Email one-time code'
 
   return (
     <div className="grid max-w-4xl gap-6 lg:grid-cols-2">
@@ -467,12 +474,16 @@ function AccountTab({
         <h2 className="text-lg font-semibold">Account</h2>
         <dl className="mt-4 space-y-3 text-sm">
           <div className="flex justify-between gap-4 border-b border-line pb-3">
+            <dt className="text-mute">Username</dt>
+            <dd className="font-medium text-ink">{me.user.username ? `@${me.user.username}` : '—'}</dd>
+          </div>
+          <div className="flex justify-between gap-4 border-b border-line pb-3">
             <dt className="text-mute">Email</dt>
-            <dd className="font-medium text-ink">{me.user.email}</dd>
+            <dd className="font-medium text-ink">{me.user.email || '—'}</dd>
           </div>
           <div className="flex justify-between gap-4 border-b border-line pb-3">
             <dt className="text-mute">Phone</dt>
-            <dd className="font-medium text-ink">{me.user.phone}</dd>
+            <dd className="font-medium text-ink">{me.user.phone || '—'}</dd>
           </div>
           <div className="flex justify-between gap-4 border-b border-line pb-3">
             <dt className="text-mute">Role</dt>
@@ -484,7 +495,11 @@ function AccountTab({
           </div>
           <div className="flex justify-between gap-4">
             <dt className="text-mute">Sign-in methods</dt>
-            <dd className="font-medium text-ink">{me.user.has_password ? 'Password and email code' : 'Email code'}</dd>
+            <dd className="font-medium text-ink">
+              {me.user.has_password
+                ? (me.user.username ? 'Username and password' : 'Email and password')
+                : 'Email code'}
+            </dd>
           </div>
         </dl>
         <p className="mt-4 rounded-xl bg-surface px-3 py-2.5 text-xs leading-relaxed text-mute">
@@ -496,7 +511,7 @@ function AccountTab({
       <Card className="p-6">
         <h2 className="text-lg font-semibold">{me.user.has_password ? 'Change password' : 'Set a password'}</h2>
         <p className="mt-0.5 text-sm text-mute">
-          {me.user.has_password ? 'Use at least 8 characters.' : 'Add a password so you can sign in with email and password next time.'}
+          {me.user.has_password ? 'Use at least 8 characters.' : 'Add a password so you can sign in with a password next time.'}
         </p>
         {error && <Alert className="mt-4">{error}</Alert>}
         {message && <Alert tone="success" className="mt-4">{message}</Alert>}

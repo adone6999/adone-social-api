@@ -1,7 +1,8 @@
-export type Role = 'advertiser' | 'owner' | 'influencer'
+export type Role = 'advertiser' | 'owner' | 'influencer' | 'admin'
 
 export interface User {
   uuid: string
+  username: string
   email: string
   phone: string
   role: Role
@@ -213,4 +214,97 @@ export interface PageMeta {
 export interface Paged<T> {
   items: T[]
   meta: PageMeta
+}
+
+// ---------------------------------------------------------------------------
+// Admin dashboard (read-only). OAuth tokens/ciphertext are never included.
+// ---------------------------------------------------------------------------
+export interface AdminOverview {
+  users_total: number
+  users_by_role: Record<string, number>
+  users_active: number
+  users_suspended: number
+  profiles_total: number
+  billboards_total: number
+  billboards_active: number
+  social_accounts_total: number
+  social_accounts_connected: number
+  metric_snapshots_total: number
+}
+
+export interface AdminProfile {
+  display_name: string
+  company_name: string
+  bio: string
+  city: string
+  state: string
+  country: string
+  website: string
+  avatar_url: string
+  content_categories: string[]
+  languages: string[]
+  collaboration_types: string[]
+  rate_min: number | null
+  rate_max: number | null
+  industry: string
+  is_listed: boolean
+  created_at: string
+  updated_at: string
+}
+
+export interface AdminSnapshot {
+  id: number
+  captured_at: string
+  provenance: string
+  followers: number | null
+  subscribers: number | null
+  media_count: number | null
+  metrics: Record<string, unknown>
+  error: string
+}
+
+export interface AdminSocialAccount {
+  user_uuid?: string
+  user_full_name?: string
+  user_username?: string
+  user_email?: string
+  user_role?: string
+  uuid: string
+  platform: 'instagram' | 'youtube'
+  platform_user_id: string
+  username: string
+  display_name: string
+  profile_image_url: string
+  scopes: string[]
+  status: string
+  followers: number | null
+  media_count: number | null
+  profile: Record<string, unknown>
+  analytics: Record<string, unknown>
+  media: Array<Record<string, unknown>>
+  connected_at: string
+  last_synced_at: string | null
+  last_error: string
+  has_access_token: boolean
+  access_token_expires_at: string | null
+  updated_at: string
+  snapshots?: AdminSnapshot[]
+}
+
+export interface AdminUser {
+  uuid: string
+  username: string
+  email: string
+  phone: string
+  role: Role
+  full_name: string
+  status: string
+  has_password: boolean
+  email_verified: boolean
+  created_at: string
+  updated_at: string
+  profile: AdminProfile | null
+  billboard_count: number
+  billboards?: Billboard[]
+  social_accounts: AdminSocialAccount[]
 }
