@@ -1,0 +1,18 @@
+# Local secrets — never bake into an image layer.
+.env
+.env.*
+!.env.example
+
+# Build artefacts and dependencies — rebuilt inside the image.
+web/node_modules
+web/dist
+node_modules
+dist
+
+# Local VCS / editor noise.
+.git
+.gitignore
+.DS_Store
+*.log
+server
+adone-social-api

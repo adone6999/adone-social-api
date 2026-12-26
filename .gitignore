@@ -1,0 +1,16 @@
+# Secrets — never commit real environment files.
+.env
+.env.*
+!.env.example
+
+# Node / Vite build output (rebuilt in Docker and for GitHub Pages).
+web/node_modules/
+web/dist/
+node_modules/
+dist/
+
+# Local binaries / logs / editor files.
+/server
+adone-social-api
+*.log
+.DS_Store

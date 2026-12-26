@@ -1,0 +1,64 @@
+@import 'tailwindcss';
+
+@theme {
+  --font-sans: ui-sans-serif, system-ui, -apple-system, 'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif;
+
+  /* Forest greens taken from the AdOne mark; lime is an accent. */
+  --color-forest-50: #f0f7f2;
+  --color-forest-100: #dcede1;
+  --color-forest-200: #b9dbc4;
+  --color-forest-300: #8cc29f;
+  --color-forest-400: #56a271;
+  --color-forest-500: #2f8651;
+  --color-forest-600: #1c6e3f;
+  --color-forest-700: #155833;
+  --color-forest-800: #11462a;
+  --color-forest-900: #0b3b24;
+  --color-forest-950: #062214;
+  --color-lime: #b9ec2f;
+  --color-lime-soft: #e9f9c4;
+
+  --color-ink: #0c1712;
+  --color-body: #3a4741;
+  --color-mute: #68766f;
+  --color-line: #e3e9e5;
+  --color-surface: #f6f8f7;
+
+  --shadow-card: 0 1px 2px rgb(12 23 18 / 0.04), 0 8px 24px -12px rgb(12 23 18 / 0.12);
+  --shadow-lift: 0 2px 4px rgb(12 23 18 / 0.04), 0 24px 48px -20px rgb(12 23 18 / 0.25);
+
+  --animate-rise: rise 0.5s cubic-bezier(0.2, 0.7, 0.2, 1) both;
+
+  @keyframes rise {
+    from { opacity: 0; transform: translateY(12px); }
+    to { opacity: 1; transform: none; }
+  }
+}
+
+@layer base {
+  html { scroll-behavior: smooth; }
+  body {
+    @apply bg-white font-sans text-body antialiased;
+  }
+  h1, h2, h3, h4 { @apply text-ink; text-wrap: balance; }
+  ::selection { background: var(--color-lime-soft); color: var(--color-forest-950); }
+  :focus-visible { outline: 2px solid var(--color-forest-500); outline-offset: 3px; }
+}
+
+@utility container-page {
+  @apply mx-auto w-full max-w-[76rem] px-4 sm:px-6 lg:px-8;
+}
+
+@utility bg-grid-light {
+  background-image:
+    linear-gradient(to right, rgb(12 23 18 / 0.045) 1px, transparent 1px),
+    linear-gradient(to bottom, rgb(12 23 18 / 0.045) 1px, transparent 1px);
+  background-size: 48px 48px;
+}
+
+@utility bg-grid-dark {
+  background-image:
+    linear-gradient(to right, rgb(255 255 255 / 0.05) 1px, transparent 1px),
+    linear-gradient(to bottom, rgb(255 255 255 / 0.05) 1px, transparent 1px);
+  background-size: 48px 48px;
+}
