@@ -1,30 +1,71 @@
 package auth
 
 import (
+	"errors"
 	"strings"
 
 	"github.com/gin-gonic/gin"
+	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/adone/adone-social-api/pkg/response"
 )
 
 const ctxKey = "adone.auth.claims"
 
+func authenticate(c *gin.Context, tm *TokenManager) (*Claims, bool) {
+	h := c.GetHeader("Authorization")
+	if !strings.HasPrefix(strings.ToLower(h), "bearer ") {
+		response.Unauthorized(c, "authentication required")
+		return nil, false
+	}
+	raw := strings.TrimSpace(h[7:])
+	claims, err := tm.ParseAccessToken(raw)
+	if err != nil {
+		response.Unauthorized(c, "your session has expired; please sign in again")
+		return nil, false
+	}
+	c.Set(ctxKey, claims)
+	return claims, true
+}
+
 // RequireAuth validates the bearer access token and puts Claims on the context.
 func RequireAuth(tm *TokenManager) gin.HandlerFunc {
 	return func(c *gin.Context) {
-		h := c.GetHeader("Authorization")
-		if !strings.HasPrefix(strings.ToLower(h), "bearer ") {
-			response.Unauthorized(c, "authentication required")
+		if _, ok := authenticate(c, tm); !ok {
 			return
 		}
-		raw := strings.TrimSpace(h[7:])
-		claims, err := tm.ParseAccessToken(raw)
+		c.Next()
+	}
+}
+
+// RequireActiveUser validates the token and confirms the account still exists
+// and is active, refreshing the role and email from the database. Suspension,
+// deletion or a role change therefore takes effect on the next request instead
+// of waiting for the access token to expire.
+func RequireActiveUser(pool *pgxpool.Pool, tm *TokenManager) gin.HandlerFunc {
+	return func(c *gin.Context) {
+		claims, ok := authenticate(c, tm)
+		if !ok {
+			return
+		}
+		var role, status, email string
+		err := pool.QueryRow(c.Request.Context(), `SELECT role, status, COALESCE(email, '')
+			FROM social_users WHERE id=$1`, claims.UserID).Scan(&role, &status, &email)
+		if errors.Is(err, pgx.ErrNoRows) {
+			response.Unauthorized(c, "your session is no longer valid; please sign in again")
+			return
+		}
 		if err != nil {
-			response.Unauthorized(c, "your session has expired; please sign in again")
+			response.InternalError(c, "Something went wrong. Please try again.")
 			return
 		}
-		c.Set(ctxKey, claims)
+		if status != "active" {
+			response.Forbidden(c, "This account is suspended. Contact support.")
+			return
+		}
+		claims.Role = role
+		claims.Email = email
 		c.Next()
 	}
 }

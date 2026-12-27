@@ -17,13 +17,13 @@ type Repository struct {
 
 func NewRepository(pool *pgxpool.Pool) *Repository { return &Repository{pool: pool} }
 
-const profileCols = `user_id, display_name, company_name, bio, city, state, country, website, avatar_url,
+const profileCols = `user_id, display_name, company_name, bio, city, state, country, website, avatar_url, avatar_key,
 	content_categories, languages, collaboration_types, rate_min, rate_max, industry, is_listed, updated_at`
 
 func scanProfile(row pgx.Row) (*Profile, error) {
 	var p Profile
 	err := row.Scan(&p.UserID, &p.DisplayName, &p.CompanyName, &p.Bio, &p.City, &p.State, &p.Country,
-		&p.Website, &p.AvatarURL, &p.ContentCategories, &p.Languages, &p.CollaborationTypes,
+		&p.Website, &p.AvatarURL, &p.AvatarKey, &p.ContentCategories, &p.Languages, &p.CollaborationTypes,
 		&p.RateMin, &p.RateMax, &p.Industry, &p.IsListed, &p.UpdatedAt)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return nil, ErrNotFound
@@ -52,13 +52,13 @@ func (r *Repository) GetByUserID(ctx context.Context, userID int64) (*Profile, e
 func (r *Repository) Update(ctx context.Context, p *Profile) (*Profile, error) {
 	row := r.pool.QueryRow(ctx, `UPDATE social_profiles SET
 		display_name=$2, company_name=$3, bio=$4, city=$5, state=$6, country=$7,
-		website=$8, avatar_url=$9, content_categories=$10, languages=$11,
-		collaboration_types=$12, rate_min=$13, rate_max=$14, industry=$15,
-		is_listed=$16, updated_at=now()
+		website=$8, avatar_url=$9, avatar_key=$10, content_categories=$11, languages=$12,
+		collaboration_types=$13, rate_min=$14, rate_max=$15, industry=$16,
+		is_listed=$17, updated_at=now()
 		WHERE user_id=$1
 		RETURNING `+profileCols,
 		p.UserID, p.DisplayName, p.CompanyName, p.Bio, p.City, p.State, p.Country,
-		p.Website, p.AvatarURL, p.ContentCategories, p.Languages,
+		p.Website, p.AvatarURL, p.AvatarKey, p.ContentCategories, p.Languages,
 		p.CollaborationTypes, p.RateMin, p.RateMax, p.Industry, p.IsListed)
 	return scanProfile(row)
 }

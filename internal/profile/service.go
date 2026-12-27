@@ -13,16 +13,18 @@ import (
 
 	"github.com/adone/adone-social-api/internal/auth"
 	"github.com/adone/adone-social-api/internal/catalog"
+	"github.com/adone/adone-social-api/internal/media"
 	"github.com/adone/adone-social-api/pkg/response"
 )
 
 type Service struct {
-	repo *Repository
-	log  *slog.Logger
+	repo   *Repository
+	signer *media.Signer
+	log    *slog.Logger
 }
 
-func NewService(repo *Repository, log *slog.Logger) *Service {
-	return &Service{repo: repo, log: log}
+func NewService(repo *Repository, signer *media.Signer, log *slog.Logger) *Service {
+	return &Service{repo: repo, signer: signer, log: log}
 }
 
 // AppError mirrors auth.AppError's shape so handlers stay simple.
@@ -50,7 +52,7 @@ func (s *Service) Me(ctx context.Context, claims *auth.Claims) (*MeResponse, err
 		return nil, err
 	}
 	dto := u.DTO()
-	return &MeResponse{User: dto, Profile: p.ToDTO()}, nil
+	return &MeResponse{User: dto, Profile: p.ToDTO(s.signer.Sign)}, nil
 }
 
 func isHTTPURL(raw string) bool {
@@ -153,6 +155,17 @@ func (s *Service) Update(ctx context.Context, claims *auth.Claims, req UpdateReq
 			p.AvatarURL = v
 		}
 	}
+	oldAvatarKey := p.AvatarKey
+	if req.AvatarKey != nil {
+		v := strings.TrimSpace(*req.AvatarKey)
+		if v == "" {
+			p.AvatarKey = ""
+		} else if len(v) > 600 || !s.signer.IsUploadKey(u.UUID, v) {
+			fields["avatar_key"] = "This uploaded image cannot be used. Upload it again."
+		} else {
+			p.AvatarKey = v
+		}
+	}
 	if req.ContentCategories != nil {
 		vals := catalog.FilterOptions(catalog.InfluencerCategories, *req.ContentCategories)
 		if len(vals) > 8 {
@@ -215,12 +228,15 @@ func (s *Service) Update(ctx context.Context, claims *auth.Claims, req UpdateReq
 	if err != nil {
 		return nil, err
 	}
+	if oldAvatarKey != "" && oldAvatarKey != updated.AvatarKey {
+		s.signer.Delete(ctx, oldAvatarKey)
+	}
 	me, err := s.repo.UserByID(ctx, u.ID)
 	if err != nil {
 		return nil, err
 	}
 	dto := me.DTO()
-	return &MeResponse{User: dto, Profile: updated.ToDTO()}, nil
+	return &MeResponse{User: dto, Profile: updated.ToDTO(s.signer.Sign)}, nil
 }
 
 type Handler struct {

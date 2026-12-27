@@ -56,9 +56,10 @@ export function Signup() {
     e.preventDefault()
     setError(''); setFields({}); setBusy(true)
     try {
+      // Advertisers are email-OTP only: never send a password.
       const res = await api.signupRequestOTP({
-        email: email.trim(), full_name: fullName.trim(), phone: phone.trim(), role,
-        password: password || undefined, city: city.trim() || undefined, state: stateName || undefined,
+        email: email.trim(), full_name: fullName.trim(), phone: phone.trim(), role: 'advertiser',
+        city: city.trim() || undefined, state: stateName || undefined,
       })
       setStep('verify')
       setCode('')
@@ -110,7 +111,7 @@ export function Signup() {
           <p className="text-xs font-semibold uppercase tracking-wider text-forest-600">Join AdOne Social</p>
           <h1 className="mt-2 text-3xl font-bold tracking-tight sm:text-4xl">Create your free account</h1>
           <p className="mx-auto mt-2 max-w-xl text-sm leading-relaxed text-body">
-            Advertisers create an account with email verification. Space owners and influencers create a username and password, then add their listings or profile.
+            Advertisers create an account with an email one-time code. Space owners and influencers create a username and password, then add their listings or profile.
           </p>
         </div>
 
@@ -182,14 +183,16 @@ export function Signup() {
                   </Select>
                 </Field>
               </div>
-              <Field
-                label={role === 'advertiser' ? 'Password (optional)' : 'Password'}
-                htmlFor="signup-password" error={fields.password}
-                hint={role === 'advertiser' ? 'At least 8 characters. Adds email + password sign in alongside email codes.' : 'At least 8 characters. You will sign in with your username and this password.'}
-                required={role !== 'advertiser'}
-              >
-                <Input id="signup-password" type="password" autoComplete="new-password" value={password} onChange={(e) => setPassword(e.target.value)} placeholder="Create a password" required={role !== 'advertiser'} />
-              </Field>
+              {role !== 'advertiser' && (
+                <Field
+                  label="Password"
+                  htmlFor="signup-password" error={fields.password}
+                  hint="At least 8 characters. You will sign in with your username and this password."
+                  required
+                >
+                  <Input id="signup-password" type="password" autoComplete="new-password" value={password} onChange={(e) => setPassword(e.target.value)} placeholder="Create a password" required />
+                </Field>
+              )}
 
               <div className="rounded-xl bg-surface px-4 py-3 text-xs leading-relaxed text-mute">
                 By creating an account you agree to AdOne's{' '}
@@ -240,7 +243,10 @@ export function Signup() {
         )}
 
         <p className="mt-6 text-center text-sm text-mute">
-          Already have an account? <Link to="/login" className="font-semibold text-forest-700 hover:underline">Sign in</Link>
+          Already have an account?{' '}
+          <Link to={roleParam && ['advertiser', 'owner', 'influencer'].includes(roleParam) ? `/login?role=${roleParam}` : '/login'} className="font-semibold text-forest-700 hover:underline">
+            Sign in
+          </Link>
         </p>
       </div>
     </div>

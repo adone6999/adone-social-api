@@ -1,16 +1,19 @@
 import { useCallback, useEffect, useState } from 'react'
 import { Navigate, useNavigate } from 'react-router-dom'
 import {
-  Building2, Eye, LogOut, Megaphone, RefreshCw, Search, ShieldCheck, Sparkles, UserRound, Users, X,
+  Ban, Building2, Eye, LogOut, Megaphone, Pencil, RefreshCw, Search, ShieldCheck, Sparkles, Trash2, UserRound, UserCheck, Users, X,
 } from 'lucide-react'
 import { api, ApiError, getStoredAuth } from '../lib/api'
 import { useAuth } from '../context/AuthContext'
+import { useCatalog } from '../context/CatalogContext'
 import type {
-  AdminOverview, AdminSocialAccount, AdminUser, Billboard, PageMeta,
+  AdminOverview, AdminProfile, AdminProfileUpdate, AdminSocialAccount, AdminUser, AdminUserUpdate,
+  Billboard, PageMeta, Role,
 } from '../lib/types'
 import {
-  Alert, Avatar, Badge, Button, Card, EmptyState, Field, Input, Select, Spinner, cx,
+  Alert, Avatar, Badge, Button, Card, ChipToggle, EmptyState, Field, Input, Select, Spinner, Textarea, cx,
 } from '../components/ui'
+import { BillboardForm } from '../components/BillboardForm'
 import {
   AVAILABILITY_LABELS, PLATFORM_LABELS, ROLE_LABELS, formatDate, formatNumber, priceLabel, timeAgo,
 } from '../lib/format'
@@ -66,6 +69,11 @@ export function Admin() {
   const [detail, setDetail] = useState<AdminUser | null>(null)
   const [detailLoading, setDetailLoading] = useState(false)
   const [detailError, setDetailError] = useState('')
+
+  const [toast, setToast] = useState('')
+  const [editUser, setEditUser] = useState<AdminUser | null>(null)
+  const [editProfile, setEditProfile] = useState<AdminUser | null>(null)
+  const [editBillboard, setEditBillboard] = useState<Billboard | null>(null)
 
   const loadOverview = useCallback(async () => {
     setOverviewError('')
@@ -142,6 +150,79 @@ export function Admin() {
     }
   }
 
+  useEffect(() => {
+    if (!toast) return
+    const t = window.setTimeout(() => setToast(''), 4000)
+    return () => window.clearTimeout(t)
+  }, [toast])
+
+  const deleteUser = async (u: AdminUser) => {
+    if (!window.confirm(`Delete ${u.full_name} (@${u.username || u.uuid})?\n\nThis permanently removes their profile, billboards, connected social accounts and uploaded files. This cannot be undone.`)) return
+    try {
+      await api.adminDeleteUser(u.uuid)
+      setUsers((prev) => prev.filter((x) => x.uuid !== u.uuid))
+      if (detail?.uuid === u.uuid) setDetail(null)
+      setToast('User deleted.')
+      void loadOverview()
+    } catch (err) {
+      const msg = err instanceof ApiError ? err.message : 'Could not delete this user.'
+      setUserError(msg)
+      setDetailError(msg)
+    }
+  }
+
+  const toggleUserStatus = async (u: AdminUser) => {
+    const next = u.status === 'active' ? 'suspended' : 'active'
+    if (next === 'suspended' && !window.confirm(`Suspend ${u.full_name}? They will be signed out immediately and cannot sign in until reactivated.`)) return
+    try {
+      const updated = await api.adminUpdateUser(u.uuid, { status: next })
+      setUsers((prev) => prev.map((x) => (x.uuid === updated.uuid ? { ...x, ...updated } : x)))
+      if (detail?.uuid === updated.uuid) setDetail((d) => (d ? { ...d, ...updated } : d))
+      setToast(next === 'suspended' ? 'Account suspended.' : 'Account reactivated.')
+      void loadOverview()
+    } catch (err) {
+      const msg = err instanceof ApiError ? err.message : 'Could not update this user.'
+      setUserError(msg)
+      setDetailError(msg)
+    }
+  }
+
+  const deleteBillboard = async (b: Billboard) => {
+    if (!window.confirm(`Delete the billboard "${b.title}"?\n\nThis permanently removes the listing and its uploaded photos. This cannot be undone.`)) return
+    try {
+      await api.adminDeleteBillboard(b.uuid)
+      setBillboards((prev) => prev.filter((x) => x.uuid !== b.uuid))
+      if (detail) {
+        setDetail({
+          ...detail,
+          billboards: (detail.billboards || []).filter((x) => x.uuid !== b.uuid),
+          billboard_count: Math.max(0, detail.billboard_count - 1),
+        })
+      }
+      if (editBillboard?.uuid === b.uuid) setEditBillboard(null)
+      setToast('Billboard deleted.')
+      void loadOverview()
+    } catch (err) {
+      const msg = err instanceof ApiError ? err.message : 'Could not delete this billboard.'
+      setBbError(msg)
+      setDetailError(msg)
+    }
+  }
+
+  const deleteProfile = async (u: AdminUser) => {
+    if (!u.profile) return
+    if (!window.confirm(`Delete the profile for ${u.full_name}?\n\nThe account stays, but its profile details and uploaded avatar are removed.`)) return
+    try {
+      await api.adminDeleteProfile(u.uuid)
+      setUsers((prev) => prev.map((x) => (x.uuid === u.uuid ? { ...x, profile: null } : x)))
+      if (detail?.uuid === u.uuid) setDetail((d) => (d ? { ...d, profile: null } : d))
+      setToast('Profile deleted.')
+    } catch (err) {
+      const msg = err instanceof ApiError ? err.message : 'Could not delete this profile.'
+      setDetailError(msg)
+    }
+  }
+
   const handleSignOut = async () => {
     await signOut()
     navigate('/', { replace: true })
@@ -164,7 +245,7 @@ export function Admin() {
               <p className="text-xs font-semibold uppercase tracking-wider text-red-600">Admin dashboard</p>
               <h1 className="mt-1 text-2xl font-bold tracking-tight sm:text-3xl">All AdOne Social details</h1>
               <p className="mt-1 text-sm text-mute">
-                Signed in as {user.full_name} (@{user.username}) · full read-only view of accounts, profiles, listings and connected socials
+                Signed in as {user.full_name} (@{user.username}) · full management of accounts, profiles, listings and connected socials
               </p>
             </div>
             <div className="flex flex-wrap items-center gap-2">
@@ -200,6 +281,7 @@ export function Admin() {
       </div>
 
       <div className="container-page py-8">
+        {toast && <Alert tone="success" className="mb-5">{toast}</Alert>}
         {tab === 'overview' && (
           <div className="space-y-6">
             {overviewError && <Alert>{overviewError}</Alert>}
@@ -274,7 +356,7 @@ export function Admin() {
             ) : (
               <Card className="overflow-hidden">
                 <div className="overflow-x-auto">
-                  <table className="w-full min-w-[1000px] text-left text-sm">
+                  <table className="w-full min-w-[1120px] text-left text-sm">
                     <thead className="border-b border-line bg-surface/70 text-xs uppercase tracking-wide text-mute">
                       <tr>
                         <th className="px-4 py-3 font-semibold">User</th>
@@ -284,7 +366,7 @@ export function Admin() {
                         <th className="px-4 py-3 font-semibold">Billboards</th>
                         <th className="px-4 py-3 font-semibold">Socials</th>
                         <th className="px-4 py-3 font-semibold">Joined</th>
-                        <th className="px-4 py-3 font-semibold text-right">Details</th>
+                        <th className="px-4 py-3 font-semibold text-right">Actions</th>
                       </tr>
                     </thead>
                     <tbody className="divide-y divide-line">
@@ -323,8 +405,24 @@ export function Admin() {
                             )}
                           </td>
                           <td className="px-4 py-3 text-xs text-mute">{formatDate(u.created_at)}</td>
-                          <td className="px-4 py-3 text-right">
-                            <Button variant="outline" size="sm" icon={<Eye className="h-3.5 w-3.5" />} onClick={() => void openUser(u.uuid)}>View</Button>
+                          <td className="px-4 py-3">
+                            <div className="flex flex-wrap justify-end gap-1.5">
+                              <Button variant="outline" size="sm" icon={<Eye className="h-3.5 w-3.5" />} onClick={() => void openUser(u.uuid)}>View</Button>
+                              <Button variant="outline" size="sm" icon={<Pencil className="h-3.5 w-3.5" />} onClick={() => setEditUser(u)}>Edit</Button>
+                              {u.uuid !== user.uuid && (
+                                <Button
+                                  variant="outline"
+                                  size="sm"
+                                  icon={u.status === 'active' ? <Ban className="h-3.5 w-3.5" /> : <UserCheck className="h-3.5 w-3.5" />}
+                                  onClick={() => void toggleUserStatus(u)}
+                                >
+                                  {u.status === 'active' ? 'Suspend' : 'Activate'}
+                                </Button>
+                              )}
+                              {u.uuid !== user.uuid && (
+                                <Button variant="danger" size="sm" icon={<Trash2 className="h-3.5 w-3.5" />} onClick={() => void deleteUser(u)}>Delete</Button>
+                              )}
+                            </div>
                           </td>
                         </tr>
                       ))}
@@ -363,7 +461,7 @@ export function Admin() {
             ) : (
               <Card className="overflow-hidden">
                 <div className="overflow-x-auto">
-                  <table className="w-full min-w-[900px] text-left text-sm">
+                  <table className="w-full min-w-[1080px] text-left text-sm">
                     <thead className="border-b border-line bg-surface/70 text-xs uppercase tracking-wide text-mute">
                       <tr>
                         <th className="px-4 py-3 font-semibold">Billboard</th>
@@ -373,6 +471,7 @@ export function Admin() {
                         <th className="px-4 py-3 font-semibold">Availability</th>
                         <th className="px-4 py-3 font-semibold">Visibility</th>
                         <th className="px-4 py-3 font-semibold">Updated</th>
+                        <th className="px-4 py-3 font-semibold text-right">Actions</th>
                       </tr>
                     </thead>
                     <tbody className="divide-y divide-line">
@@ -399,6 +498,12 @@ export function Admin() {
                           <td className="px-4 py-3"><Badge tone={b.availability === 'available' ? 'green' : b.availability === 'booked' ? 'amber' : 'neutral'}>{AVAILABILITY_LABELS[b.availability] || b.availability}</Badge></td>
                           <td className="px-4 py-3"><Badge tone={b.is_active ? 'green' : 'neutral'}>{b.is_active ? 'Listed' : 'Hidden'}</Badge></td>
                           <td className="px-4 py-3 text-xs text-mute">{timeAgo(b.updated_at)}</td>
+                          <td className="px-4 py-3">
+                            <div className="flex justify-end gap-1.5">
+                              <Button variant="outline" size="sm" icon={<Pencil className="h-3.5 w-3.5" />} onClick={() => setEditBillboard(b)}>Edit</Button>
+                              <Button variant="danger" size="sm" icon={<Trash2 className="h-3.5 w-3.5" />} onClick={() => void deleteBillboard(b)}>Delete</Button>
+                            </div>
+                          </td>
                         </tr>
                       ))}
                     </tbody>
@@ -485,9 +590,81 @@ export function Admin() {
             </div>
             <div className="p-5">
               {detailLoading && <Spinner label="Loading full user details…" />}
-              {detailError && <Alert>{detailError}</Alert>}
-              {detail && <UserDetail detail={detail} />}
+              {detailError && <Alert className="mb-4">{detailError}</Alert>}
+              {detail && (
+                <>
+                  <div className="mb-5 flex flex-wrap gap-2 border-b border-line pb-4">
+                    <Button variant="outline" size="sm" icon={<Pencil className="h-3.5 w-3.5" />} onClick={() => setEditUser(detail)}>Edit account</Button>
+                    {detail.uuid !== user.uuid && (
+                      <>
+                        <Button
+                          variant="outline"
+                          size="sm"
+                          icon={detail.status === 'active' ? <Ban className="h-3.5 w-3.5" /> : <UserCheck className="h-3.5 w-3.5" />}
+                          onClick={() => void toggleUserStatus(detail)}
+                        >
+                          {detail.status === 'active' ? 'Suspend account' : 'Reactivate account'}
+                        </Button>
+                        <Button variant="danger" size="sm" icon={<Trash2 className="h-3.5 w-3.5" />} onClick={() => void deleteUser(detail)}>Delete account</Button>
+                      </>
+                    )}
+                  </div>
+                  <UserDetail
+                    detail={detail}
+                    onEditProfile={() => setEditProfile(detail)}
+                    onDeleteProfile={() => void deleteProfile(detail)}
+                    onEditBillboard={(b) => setEditBillboard(b)}
+                    onDeleteBillboard={(b) => void deleteBillboard(b)}
+                  />
+                </>
+              )}
             </div>
+          </div>
+        </div>
+      )}
+
+      {editUser && (
+        <EditUserModal
+          user={editUser}
+          isSelf={editUser.uuid === user.uuid}
+          onClose={() => setEditUser(null)}
+          onSaved={(updated) => {
+            setUsers((prev) => prev.map((x) => (x.uuid === updated.uuid ? { ...x, ...updated, profile: updated.profile ?? x.profile, social_accounts: updated.social_accounts ?? x.social_accounts } : x)))
+            setDetail((d) => (d && d.uuid === updated.uuid ? { ...d, ...updated, profile: updated.profile ?? d.profile, billboards: updated.billboards ?? d.billboards, social_accounts: updated.social_accounts ?? d.social_accounts } : d))
+            setEditUser(null)
+            setToast('User updated.')
+            void loadOverview()
+          }}
+        />
+      )}
+
+      {editProfile && (
+        <EditProfileModal
+          user={editProfile}
+          onClose={() => setEditProfile(null)}
+          onSaved={(profile) => {
+            setDetail((d) => (d && d.uuid === editProfile.uuid ? { ...d, profile } : d))
+            setUsers((prev) => prev.map((x) => (x.uuid === editProfile.uuid ? { ...x, profile } : x)))
+            setEditProfile(null)
+            setToast('Profile updated.')
+          }}
+        />
+      )}
+
+      {editBillboard && (
+        <div className="fixed inset-0 z-50 flex items-start justify-center overflow-y-auto bg-forest-950/50 p-4 backdrop-blur-sm sm:p-8" role="dialog" aria-modal="true" aria-label="Edit billboard">
+          <div className="w-full max-w-3xl">
+            <BillboardForm
+              initial={editBillboard}
+              mode="admin"
+              onCancel={() => setEditBillboard(null)}
+              onSaved={(saved) => {
+                setBillboards((prev) => prev.map((x) => (x.uuid === saved.uuid ? saved : x)))
+                setDetail((d) => (d && d.billboards ? { ...d, billboards: d.billboards.map((x) => (x.uuid === saved.uuid ? saved : x)) } : d))
+                setEditBillboard(null)
+                setToast('Billboard updated.')
+              }}
+            />
           </div>
         </div>
       )}
@@ -537,7 +714,19 @@ function Pager({ meta, page, onPage }: { meta: PageMeta; page: number; onPage: (
   )
 }
 
-function UserDetail({ detail }: { detail: AdminUser }) {
+function UserDetail({
+  detail,
+  onEditProfile,
+  onDeleteProfile,
+  onEditBillboard,
+  onDeleteBillboard,
+}: {
+  detail: AdminUser
+  onEditProfile: () => void
+  onDeleteProfile: () => void
+  onEditBillboard: (b: Billboard) => void
+  onDeleteBillboard: (b: Billboard) => void
+}) {
   const p = detail.profile
   const billboards = detail.billboards || []
   return (
@@ -560,7 +749,17 @@ function UserDetail({ detail }: { detail: AdminUser }) {
       </section>
 
       <section>
-        <h3 className="text-sm font-semibold text-ink">Profile</h3>
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <h3 className="text-sm font-semibold text-ink">Profile</h3>
+          <div className="flex gap-1.5">
+            <Button variant="outline" size="sm" icon={<Pencil className="h-3.5 w-3.5" />} onClick={onEditProfile}>
+              {p ? 'Edit profile' : 'Create profile'}
+            </Button>
+            {p && (
+              <Button variant="danger" size="sm" icon={<Trash2 className="h-3.5 w-3.5" />} onClick={onDeleteProfile}>Delete profile</Button>
+            )}
+          </div>
+        </div>
         {!p ? <p className="mt-2 text-sm text-mute">No profile row exists for this account.</p> : (
           <dl className="mt-2 rounded-xl border border-line px-4 py-1">
             <DetailRow label="Display name">{p.display_name || '—'}</DetailRow>
@@ -568,7 +767,14 @@ function UserDetail({ detail }: { detail: AdminUser }) {
             <DetailRow label="Bio"><span className="whitespace-pre-line">{p.bio || '—'}</span></DetailRow>
             <DetailRow label="Location">{[p.city, p.state, p.country].filter(Boolean).join(', ') || '—'}</DetailRow>
             <DetailRow label="Website">{p.website || '—'}</DetailRow>
-            <DetailRow label="Avatar">{p.avatar_url || '—'}</DetailRow>
+            <DetailRow label="Avatar">
+              {p.avatar_url ? (
+                <span className="inline-flex items-center gap-2">
+                  <Avatar src={p.avatar_url} name={p.display_name || detail.full_name} className="h-8 w-8" />
+                  <span className="break-all text-xs">{p.avatar_key ? 'Uploaded (private, signed link)' : 'External URL'}</span>
+                </span>
+              ) : '—'}
+            </DetailRow>
             <DetailRow label="Categories">{p.content_categories.length ? p.content_categories.join(', ') : '—'}</DetailRow>
             <DetailRow label="Languages">{p.languages.length ? p.languages.join(', ') : '—'}</DetailRow>
             <DetailRow label="Collaborations">{p.collaboration_types.length ? p.collaboration_types.join(', ') : '—'}</DetailRow>
@@ -588,10 +794,16 @@ function UserDetail({ detail }: { detail: AdminUser }) {
           <div className="mt-2 space-y-2">
             {billboards.map((b) => (
               <div key={b.uuid} className="rounded-xl border border-line p-3">
-                <div className="flex flex-wrap items-center gap-2">
-                  <p className="font-semibold text-ink">{b.title}</p>
-                  <Badge tone={b.is_active ? 'green' : 'neutral'}>{b.is_active ? 'Listed' : 'Hidden'}</Badge>
-                  <Badge tone={b.availability === 'available' ? 'green' : b.availability === 'booked' ? 'amber' : 'neutral'}>{AVAILABILITY_LABELS[b.availability] || b.availability}</Badge>
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <p className="font-semibold text-ink">{b.title}</p>
+                    <Badge tone={b.is_active ? 'green' : 'neutral'}>{b.is_active ? 'Listed' : 'Hidden'}</Badge>
+                    <Badge tone={b.availability === 'available' ? 'green' : b.availability === 'booked' ? 'amber' : 'neutral'}>{AVAILABILITY_LABELS[b.availability] || b.availability}</Badge>
+                  </div>
+                  <div className="flex gap-1.5">
+                    <Button variant="outline" size="sm" icon={<Pencil className="h-3.5 w-3.5" />} onClick={() => onEditBillboard(b)}>Edit</Button>
+                    <Button variant="danger" size="sm" icon={<Trash2 className="h-3.5 w-3.5" />} onClick={() => onDeleteBillboard(b)}>Delete</Button>
+                  </div>
                 </div>
                 <p className="mt-1 text-xs text-body">
                   {b.category} · {b.width_ft ?? '—'} × {b.height_ft ?? '—'} ft {b.illuminated ? '· illuminated' : ''} · {priceLabel(b)}
@@ -671,6 +883,332 @@ function UserDetail({ detail }: { detail: AdminUser }) {
         )}
       </section>
     </div>
+  )
+}
+
+function ModalShell({
+  title,
+  eyebrow,
+  onClose,
+  children,
+}: {
+  title: string
+  eyebrow: string
+  onClose: () => void
+  children: React.ReactNode
+}) {
+  return (
+    <div className="fixed inset-0 z-[60] flex items-start justify-center overflow-y-auto bg-forest-950/50 p-4 backdrop-blur-sm sm:p-8" role="dialog" aria-modal="true" aria-label={title}>
+      <div className="w-full max-w-2xl rounded-2xl border border-line bg-white shadow-lift">
+        <div className="sticky top-0 z-10 flex items-center justify-between gap-3 rounded-t-2xl border-b border-line bg-white px-5 py-4">
+          <div>
+            <p className="text-xs font-semibold uppercase tracking-wider text-forest-600">{eyebrow}</p>
+            <h2 className="text-lg font-bold text-ink">{title}</h2>
+          </div>
+          <button type="button" className="rounded-lg p-2 text-mute hover:bg-surface hover:text-ink" onClick={onClose} aria-label="Close">
+            <X className="h-5 w-5" />
+          </button>
+        </div>
+        <div className="p-5">{children}</div>
+      </div>
+    </div>
+  )
+}
+
+function EditUserModal({
+  user,
+  isSelf,
+  onClose,
+  onSaved,
+}: {
+  user: AdminUser
+  isSelf: boolean
+  onClose: () => void
+  onSaved: (u: AdminUser) => void
+}) {
+  const [fullName, setFullName] = useState(user.full_name)
+  const [username, setUsername] = useState(user.username || '')
+  const [email, setEmail] = useState(user.email || '')
+  const [phone, setPhone] = useState(user.phone || '')
+  const [role, setRole] = useState<Role>(user.role)
+  const [status, setStatus] = useState(user.status || 'active')
+  const [password, setPassword] = useState('')
+  const [busy, setBusy] = useState(false)
+  const [error, setError] = useState('')
+  const [fields, setFields] = useState<Record<string, string>>({})
+
+  const submit = async (e: React.FormEvent) => {
+    e.preventDefault()
+    setBusy(true); setError(''); setFields({})
+    const body: AdminUserUpdate = {
+      full_name: fullName.trim(),
+      username: username.trim(),
+      email: email.trim(),
+      phone: phone.trim(),
+      role,
+      status,
+    }
+    if (password) body.password = password
+    try {
+      const updated = await api.adminUpdateUser(user.uuid, body)
+      onSaved(updated)
+    } catch (err) {
+      if (err instanceof ApiError) {
+        setError(err.message); setFields(err.fields)
+      } else {
+        setError('Could not update this user.')
+      }
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  return (
+    <ModalShell title={`Edit ${user.full_name}`} eyebrow="Edit account" onClose={onClose}>
+      {error && <Alert className="mb-4">{error}</Alert>}
+      <form className="space-y-4" onSubmit={submit} noValidate>
+        <div className="grid gap-4 sm:grid-cols-2">
+          <Field label="Full name" htmlFor="eu-name" error={fields.full_name} required className="sm:col-span-2">
+            <Input id="eu-name" value={fullName} onChange={(e) => setFullName(e.target.value)} required />
+          </Field>
+          <Field label="Username" htmlFor="eu-username" error={fields.username} hint="Required for owner, influencer and admin accounts.">
+            <Input id="eu-username" value={username} onChange={(e) => setUsername(e.target.value)} autoComplete="off" />
+          </Field>
+          <Field label="Email" htmlFor="eu-email" error={fields.email} hint="Required for advertiser accounts.">
+            <Input id="eu-email" type="email" value={email} onChange={(e) => setEmail(e.target.value)} autoComplete="off" />
+          </Field>
+          <Field label="Phone" htmlFor="eu-phone" error={fields.phone}>
+            <Input id="eu-phone" value={phone} onChange={(e) => setPhone(e.target.value)} autoComplete="off" />
+          </Field>
+          <Field label="Role" htmlFor="eu-role" error={fields.role} hint={isSelf ? 'You cannot remove your own admin role.' : undefined}>
+            <Select id="eu-role" value={role} onChange={(e) => setRole(e.target.value as Role)} disabled={isSelf}>
+              <option value="advertiser">Advertiser</option>
+              <option value="owner">Space owner</option>
+              <option value="influencer">Influencer</option>
+              <option value="admin">Admin</option>
+            </Select>
+          </Field>
+          <Field label="Status" htmlFor="eu-status" error={fields.status} hint={isSelf ? 'You cannot suspend your own account.' : undefined}>
+            <Select id="eu-status" value={status} onChange={(e) => setStatus(e.target.value)} disabled={isSelf}>
+              <option value="active">Active</option>
+              <option value="suspended">Suspended</option>
+            </Select>
+          </Field>
+          <Field label="Set / reset password" htmlFor="eu-password" error={fields.password} hint="Leave blank to keep the current password. At least 8 characters.">
+            <Input id="eu-password" type="password" value={password} onChange={(e) => setPassword(e.target.value)} autoComplete="new-password" />
+          </Field>
+        </div>
+        <div className="flex flex-wrap gap-3 border-t border-line pt-4">
+          <Button type="submit" loading={busy}>Save user</Button>
+          <Button type="button" variant="ghost" onClick={onClose} disabled={busy}>Cancel</Button>
+        </div>
+      </form>
+    </ModalShell>
+  )
+}
+
+function toggleValue(list: string[], value: string, max: number): string[] {
+  if (list.includes(value)) return list.filter((v) => v !== value)
+  if (list.length >= max) return list
+  return [...list, value]
+}
+
+function EditProfileModal({
+  user,
+  onClose,
+  onSaved,
+}: {
+  user: AdminUser
+  onClose: () => void
+  onSaved: (p: AdminProfile) => void
+}) {
+  const { catalog } = useCatalog()
+  const p = user.profile
+  const [displayName, setDisplayName] = useState(p?.display_name ?? user.full_name)
+  const [companyName, setCompanyName] = useState(p?.company_name || '')
+  const [industry, setIndustry] = useState(p?.industry || '')
+  const [bio, setBio] = useState(p?.bio || '')
+  const [city, setCity] = useState(p?.city || '')
+  const [stateName, setStateName] = useState(p?.state || '')
+  const [country, setCountry] = useState(p?.country || 'India')
+  const [website, setWebsite] = useState(p?.website || '')
+  const [rateMin, setRateMin] = useState(p?.rate_min !== null && p?.rate_min !== undefined ? String(p.rate_min) : '')
+  const [rateMax, setRateMax] = useState(p?.rate_max !== null && p?.rate_max !== undefined ? String(p.rate_max) : '')
+  const [isListed, setIsListed] = useState(p?.is_listed ?? false)
+  const [contentCategories, setContentCategories] = useState<string[]>(p?.content_categories || [])
+  const [languages, setLanguages] = useState<string[]>(p?.languages || [])
+  const [collaborationTypes, setCollaborationTypes] = useState<string[]>(p?.collaboration_types || [])
+  const [externalAvatar, setExternalAvatar] = useState('')
+  const [removeAvatar, setRemoveAvatar] = useState(false)
+  const [busy, setBusy] = useState(false)
+  const [error, setError] = useState('')
+  const [fields, setFields] = useState<Record<string, string>>({})
+
+  const parseRate = (v: string): number => {
+    const n = Number(v.trim())
+    return Number.isFinite(n) && n > 0 ? Math.round(n) : 0
+  }
+
+  const submit = async (e: React.FormEvent) => {
+    e.preventDefault()
+    setBusy(true); setError(''); setFields({})
+    const body: AdminProfileUpdate = {
+      display_name: displayName.trim(),
+      company_name: companyName.trim(),
+      industry: industry.trim(),
+      bio: bio.trim(),
+      city: city.trim(),
+      state: stateName.trim(),
+      country: country.trim(),
+      website: website.trim(),
+      content_categories: contentCategories,
+      languages,
+      collaboration_types: collaborationTypes,
+      rate_min: parseRate(rateMin),
+      rate_max: parseRate(rateMax),
+      is_listed: isListed,
+    }
+    if (removeAvatar) {
+      body.avatar_url = ''
+      body.avatar_key = ''
+    } else if (externalAvatar.trim()) {
+      body.avatar_url = externalAvatar.trim()
+      body.avatar_key = ''
+    }
+    try {
+      const saved = await api.adminUpdateProfile(user.uuid, body)
+      onSaved(saved)
+    } catch (err) {
+      if (err instanceof ApiError) {
+        setError(err.message); setFields(err.fields)
+      } else {
+        setError('Could not update this profile.')
+      }
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  const canRemoveAvatar = Boolean(p?.avatar_url)
+
+  return (
+    <ModalShell title={`Edit profile · ${user.full_name}`} eyebrow="Profile management" onClose={onClose}>
+      {error && <Alert className="mb-4">{error}</Alert>}
+      <form className="space-y-4" onSubmit={submit} noValidate>
+        <div className="grid gap-4 sm:grid-cols-2">
+          <Field label="Display name" htmlFor="ep-display" error={fields.display_name}>
+            <Input id="ep-display" value={displayName} onChange={(e) => setDisplayName(e.target.value)} />
+          </Field>
+          <Field label="Company / brand" htmlFor="ep-company" error={fields.company_name}>
+            <Input id="ep-company" value={companyName} onChange={(e) => setCompanyName(e.target.value)} />
+          </Field>
+          <Field label="Industry / niche" htmlFor="ep-industry" error={fields.industry}>
+            <Input id="ep-industry" value={industry} onChange={(e) => setIndustry(e.target.value)} />
+          </Field>
+          <Field label="Website" htmlFor="ep-website" error={fields.website}>
+            <Input id="ep-website" type="url" value={website} onChange={(e) => setWebsite(e.target.value)} placeholder="https://…" />
+          </Field>
+          <Field label="Bio" htmlFor="ep-bio" error={fields.bio} className="sm:col-span-2">
+            <Textarea id="ep-bio" rows={3} value={bio} onChange={(e) => setBio(e.target.value)} />
+          </Field>
+          <Field label="City" htmlFor="ep-city" error={fields.city}>
+            <Input id="ep-city" value={city} onChange={(e) => setCity(e.target.value)} />
+          </Field>
+          <Field label="State" htmlFor="ep-state" error={fields.state}>
+            <Select id="ep-state" value={stateName} onChange={(e) => setStateName(e.target.value)}>
+              <option value="">Select state</option>
+              {stateName && !catalog.states.includes(stateName) && <option value={stateName}>{stateName}</option>}
+              {catalog.states.map((s) => <option key={s} value={s}>{s}</option>)}
+            </Select>
+          </Field>
+          <Field label="Country" htmlFor="ep-country" error={fields.country}>
+            <Input id="ep-country" value={country} onChange={(e) => setCountry(e.target.value)} />
+          </Field>
+          <div className="grid grid-cols-2 gap-3">
+            <Field label="Min rate (₹)" htmlFor="ep-rate-min" error={fields.rate_min}>
+              <Input id="ep-rate-min" type="number" min={0} value={rateMin} onChange={(e) => setRateMin(e.target.value)} placeholder="Blank = none" />
+            </Field>
+            <Field label="Max rate (₹)" htmlFor="ep-rate-max" error={fields.rate_max}>
+              <Input id="ep-rate-max" type="number" min={0} value={rateMax} onChange={(e) => setRateMax(e.target.value)} placeholder="Blank = none" />
+            </Field>
+          </div>
+        </div>
+
+        <div className="rounded-xl border border-line p-4">
+          <p className="text-sm font-medium text-ink">Avatar</p>
+          <div className="mt-3 flex items-center gap-3">
+            {p?.avatar_url && !removeAvatar ? (
+              <Avatar src={p.avatar_url} name={displayName || user.full_name} className="h-14 w-14" />
+            ) : (
+              <Avatar name={displayName || user.full_name} className="h-14 w-14" />
+            )}
+            <p className="text-xs text-mute">
+              {p?.avatar_key ? 'Current photo is an uploaded private image.' : p?.avatar_url ? 'Current photo is an external URL.' : 'No photo set.'}
+            </p>
+          </div>
+          <div className="mt-3">
+            <Field label="Replace with an external image URL" htmlFor="ep-avatar-url" error={fields.avatar_url} hint="Leave blank to keep the current photo. Use an https:// link.">
+              <Input id="ep-avatar-url" type="url" value={externalAvatar} onChange={(e) => { setExternalAvatar(e.target.value); if (e.target.value) setRemoveAvatar(false) }} placeholder="https://…" />
+            </Field>
+          </div>
+          {canRemoveAvatar && (
+            <label className="mt-3 flex cursor-pointer items-center gap-2 text-sm text-ink">
+              <input type="checkbox" checked={removeAvatar} onChange={(e) => { setRemoveAvatar(e.target.checked); if (e.target.checked) setExternalAvatar('') }} className="h-4 w-4 rounded border-line accent-forest-700" />
+              Remove the current avatar
+            </label>
+          )}
+          {fields.avatar_key && <p className="mt-2 text-xs font-medium text-red-600">{fields.avatar_key}</p>}
+        </div>
+
+        {(user.role === 'influencer' || user.role === 'owner' || user.role === 'advertiser') && (
+          <>
+            <div>
+              <p className="text-sm font-medium text-ink">Content categories</p>
+              <div className="mt-2 flex flex-wrap gap-1.5">
+                {catalog.influencer_categories.map((c) => (
+                  <ChipToggle key={c.value} active={contentCategories.includes(c.value)} onClick={() => setContentCategories((prev) => toggleValue(prev, c.value, 8))}>
+                    {c.label}
+                  </ChipToggle>
+                ))}
+              </div>
+              {fields.content_categories && <p className="mt-1 text-xs font-medium text-red-600">{fields.content_categories}</p>}
+            </div>
+            <div>
+              <p className="text-sm font-medium text-ink">Languages</p>
+              <div className="mt-2 flex flex-wrap gap-1.5">
+                {catalog.languages.map((c) => (
+                  <ChipToggle key={c.value} active={languages.includes(c.value)} onClick={() => setLanguages((prev) => toggleValue(prev, c.value, 10))}>
+                    {c.label}
+                  </ChipToggle>
+                ))}
+              </div>
+              {fields.languages && <p className="mt-1 text-xs font-medium text-red-600">{fields.languages}</p>}
+            </div>
+            <div>
+              <p className="text-sm font-medium text-ink">Collaboration types</p>
+              <div className="mt-2 flex flex-wrap gap-1.5">
+                {catalog.collaboration_types.map((c) => (
+                  <ChipToggle key={c.value} active={collaborationTypes.includes(c.value)} onClick={() => setCollaborationTypes((prev) => toggleValue(prev, c.value, 8))}>
+                    {c.label}
+                  </ChipToggle>
+                ))}
+              </div>
+              {fields.collaboration_types && <p className="mt-1 text-xs font-medium text-red-600">{fields.collaboration_types}</p>}
+            </div>
+          </>
+        )}
+
+        <label className="flex cursor-pointer items-center gap-2 text-sm text-ink">
+          <input type="checkbox" checked={isListed} onChange={(e) => setIsListed(e.target.checked)} className="h-4 w-4 rounded border-line accent-forest-700" />
+          Listed publicly in the directory
+        </label>
+
+        <div className="flex flex-wrap gap-3 border-t border-line pt-4">
+          <Button type="submit" loading={busy}>Save profile</Button>
+          <Button type="button" variant="ghost" onClick={onClose} disabled={busy}>Cancel</Button>
+        </div>
+      </form>
+    </ModalShell>
   )
 }
 

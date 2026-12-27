@@ -1,12 +1,13 @@
 import { useEffect, useState } from 'react'
 import { Link, useParams } from 'react-router-dom'
-import { ArrowLeft, Building2, Check, MapPin, Plus, Ruler, Sun } from 'lucide-react'
+import { ArrowLeft, Building2, Check, ExternalLink, MapPin, Plus, Ruler, Sun } from 'lucide-react'
 import { api } from '../lib/api'
 import type { Billboard } from '../lib/types'
 import { useCatalog } from '../context/CatalogContext'
 import { useCompare } from '../context/CompareContext'
 import { useAuth } from '../context/AuthContext'
 import { Avatar, Badge, Button, Card, EmptyState, Spinner } from '../components/ui'
+import { LocationMap, TILE_URL } from '../components/LocationPicker'
 import { AVAILABILITY_LABELS, formatDate, priceLabel } from '../lib/format'
 
 export function BillboardDetail() {
@@ -99,6 +100,35 @@ export function BillboardDetail() {
                 <p className="mt-2 whitespace-pre-line text-sm leading-relaxed text-body">{b.description}</p>
               </div>
             )}
+
+            {b.latitude !== null && b.longitude !== null && (
+              <div className="mt-8">
+                <h2 className="text-base font-semibold">Exact location</h2>
+                <p className="mt-2 flex items-start gap-1.5 text-sm text-body">
+                  <MapPin className="mt-0.5 h-4 w-4 shrink-0 text-forest-600" aria-hidden />
+                  <span>{[b.address, b.city, b.state, b.pincode].filter(Boolean).join(', ')}</span>
+                </p>
+                <div className="mt-4">
+                  <LocationMap latitude={b.latitude} longitude={b.longitude} title={b.title} className="h-72" />
+                </div>
+                <div className="mt-3 flex flex-wrap items-center justify-between gap-2">
+                  <p className="font-mono text-xs font-medium text-ink" aria-label="Exact coordinates">
+                    {b.latitude.toFixed(6)}, {b.longitude.toFixed(6)}
+                  </p>
+                  <a
+                    href={`https://www.openstreetmap.org/?mlat=${b.latitude}&mlon=${b.longitude}#map=17/${b.latitude}/${b.longitude}`}
+                    target="_blank"
+                    rel="noreferrer"
+                    className="inline-flex items-center gap-1 text-xs font-medium text-forest-700 hover:underline"
+                  >
+                    Open in OpenStreetMap <ExternalLink className="h-3.5 w-3.5" aria-hidden />
+                  </a>
+                </div>
+                {!TILE_URL && (
+                  <p className="mt-2 text-xs text-mute">Map tiles are not configured on this build — the exact coordinates above are the pin.</p>
+                )}
+              </div>
+            )}
           </div>
         </div>
 
@@ -129,6 +159,14 @@ export function BillboardDetail() {
                 <dt className="text-xs text-mute">Illumination</dt>
                 <dd className="mt-0.5 font-medium text-ink">{b.illuminated ? 'Lit' : 'Non-lit'}</dd>
               </div>
+              {b.latitude !== null && b.longitude !== null && (
+                <div className="col-span-2">
+                  <dt className="text-xs text-mute">Exact coordinates</dt>
+                  <dd className="mt-0.5 font-mono text-xs font-medium text-ink">
+                    {b.latitude.toFixed(6)}, {b.longitude.toFixed(6)}
+                  </dd>
+                </div>
+              )}
             </dl>
 
             {user?.role === 'advertiser' ? (

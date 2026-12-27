@@ -1,19 +1,35 @@
-import { useState } from 'react'
-import { Link, useLocation, useNavigate } from 'react-router-dom'
+import { useEffect, useMemo, useState } from 'react'
+import { Link, useLocation, useNavigate, useSearchParams } from 'react-router-dom'
 import { KeyRound, Mail, ShieldCheck } from 'lucide-react'
 import { api, ApiError } from '../lib/api'
 import { useAuth } from '../context/AuthContext'
 import { Alert, Button, Card, Field, Input } from '../components/ui'
 
 type Mode = 'password' | 'otp'
+type LoginRole = 'advertiser' | 'owner' | 'influencer' | 'admin'
+
+const ROLE_LABEL: Record<LoginRole, string> = {
+  advertiser: 'Advertiser',
+  owner: 'Space owner',
+  influencer: 'Influencer',
+  admin: 'Admin',
+}
 
 export function Login() {
   const navigate = useNavigate()
   const location = useLocation()
+  const [searchParams] = useSearchParams()
   const { signIn } = useAuth()
   const from = (location.state as { from?: string } | null)?.from || '/dashboard'
 
-  const [mode, setMode] = useState<Mode>('password')
+  const roleParam = searchParams.get('role') as LoginRole | null
+  const role = roleParam && ['advertiser', 'owner', 'influencer', 'admin'].includes(roleParam) ? roleParam : null
+
+  // Advertisers sign in with an email one-time code only; owners, influencers
+  // and admins sign in with username + password only. Without a role hint both
+  // methods are offered.
+  const forcedMode: Mode | null = role === 'advertiser' ? 'otp' : role ? 'password' : null
+  const [mode, setMode] = useState<Mode>(forcedMode || 'password')
   const [identifier, setIdentifier] = useState('')
   const [email, setEmail] = useState('')
   const [password, setPassword] = useState('')
@@ -24,6 +40,14 @@ export function Login() {
   const [error, setError] = useState('')
   const [fields, setFields] = useState<Record<string, string>>({})
   const [busy, setBusy] = useState(false)
+
+  useEffect(() => {
+    if (forcedMode) setMode(forcedMode)
+    setError(''); setFields({}); setInfo(''); setDevCode(''); setOtpSent(false); setCode('')
+  }, [forcedMode])
+
+  const activeMode = forcedMode || mode
+  const roleLabel = useMemo(() => (role ? ROLE_LABEL[role] : ''), [role])
 
   const handleError = (err: unknown) => {
     if (err instanceof ApiError) {
@@ -81,7 +105,9 @@ export function Login() {
     <div className="container-page grid gap-10 py-12 lg:grid-cols-[1fr_420px] lg:items-center lg:py-20">
       <div className="hidden lg:block">
         <p className="text-xs font-semibold uppercase tracking-wider text-forest-600">Welcome back</p>
-        <h1 className="mt-2 text-4xl font-bold tracking-tight">Sign in to AdOne Social</h1>
+        <h1 className="mt-2 text-4xl font-bold tracking-tight">
+          {role ? `Sign in as ${roleLabel.toLowerCase()}` : 'Sign in to AdOne Social'}
+        </h1>
         <p className="mt-3 max-w-lg text-base leading-relaxed text-body">
           Manage your billboard listings, keep your creator profile fresh, or compare verified options as an advertiser.
         </p>
@@ -93,29 +119,39 @@ export function Login() {
       </div>
 
       <Card className="p-6 sm:p-8">
-        <h2 className="text-xl font-bold">Sign in</h2>
-        <p className="mt-1 text-sm text-mute">Admins, owners and influencers sign in with a username and password. Advertisers can use an email one-time code.</p>
+        <h2 className="text-xl font-bold">Sign in{role ? ` · ${roleLabel}` : ''}</h2>
+        <p className="mt-1 text-sm text-mute">
+          {role === 'advertiser'
+            ? 'Advertisers sign in with an email one-time code — no password needed.'
+            : role === 'owner' || role === 'influencer'
+              ? 'Space owners and influencers sign in with their username and password.'
+              : role === 'admin'
+                ? 'Admins sign in with their username and password.'
+                : 'Admins, owners and influencers sign in with a username and password. Advertisers use an email one-time code.'}
+        </p>
 
-        <div className="mt-5 inline-flex w-full rounded-xl border border-line bg-surface p-1" role="tablist" aria-label="Sign in method">
-          <button
-            role="tab"
-            aria-selected={mode === 'password'}
-            type="button"
-            onClick={() => { setMode('password'); setError(''); setFields({}) }}
-            className={`flex-1 rounded-lg px-3 py-2 text-sm font-medium transition ${mode === 'password' ? 'bg-white text-ink shadow-sm' : 'text-mute hover:text-ink'}`}
-          >
-            <span className="inline-flex items-center gap-1.5"><KeyRound className="h-4 w-4" aria-hidden /> Username</span>
-          </button>
-          <button
-            role="tab"
-            aria-selected={mode === 'otp'}
-            type="button"
-            onClick={() => { setMode('otp'); setError(''); setFields({}) }}
-            className={`flex-1 rounded-lg px-3 py-2 text-sm font-medium transition ${mode === 'otp' ? 'bg-white text-ink shadow-sm' : 'text-mute hover:text-ink'}`}
-          >
-            <span className="inline-flex items-center gap-1.5"><Mail className="h-4 w-4" aria-hidden /> Email</span>
-          </button>
-        </div>
+        {!forcedMode && (
+          <div className="mt-5 inline-flex w-full rounded-xl border border-line bg-surface p-1" role="tablist" aria-label="Sign in method">
+            <button
+              role="tab"
+              aria-selected={activeMode === 'password'}
+              type="button"
+              onClick={() => { setMode('password'); setError(''); setFields({}) }}
+              className={`flex-1 rounded-lg px-3 py-2 text-sm font-medium transition ${activeMode === 'password' ? 'bg-white text-ink shadow-sm' : 'text-mute hover:text-ink'}`}
+            >
+              <span className="inline-flex items-center gap-1.5"><KeyRound className="h-4 w-4" aria-hidden /> Username</span>
+            </button>
+            <button
+              role="tab"
+              aria-selected={activeMode === 'otp'}
+              type="button"
+              onClick={() => { setMode('otp'); setError(''); setFields({}) }}
+              className={`flex-1 rounded-lg px-3 py-2 text-sm font-medium transition ${activeMode === 'otp' ? 'bg-white text-ink shadow-sm' : 'text-mute hover:text-ink'}`}
+            >
+              <span className="inline-flex items-center gap-1.5"><Mail className="h-4 w-4" aria-hidden /> Email</span>
+            </button>
+          </div>
+        )}
 
         {error && <Alert className="mt-5">{error}</Alert>}
         {info && <Alert tone="success" className="mt-5">{info}</Alert>}
@@ -125,12 +161,18 @@ export function Login() {
           </Alert>
         )}
 
-        {mode === 'password' ? (
+        {activeMode === 'password' ? (
           <form className="mt-5 space-y-4" onSubmit={submitPassword} noValidate>
-            <Field label="Username or email" htmlFor="login-identifier" error={fields.identifier || fields.username || fields.email} hint="Admins and creators use their username; advertisers can use their email." required>
+            <Field
+              label={role === 'owner' || role === 'influencer' || role === 'admin' ? 'Username' : 'Username or email'}
+              htmlFor="login-identifier"
+              error={fields.identifier || fields.username || fields.email}
+              hint={role === 'owner' || role === 'influencer' || role === 'admin' ? 'Your account username.' : 'Admins, owners and influencers use their username.'}
+              required
+            >
               <Input
                 id="login-identifier" type="text" autoComplete="username" value={identifier}
-                onChange={(e) => setIdentifier(e.target.value)} placeholder="username or you@company.com" required
+                onChange={(e) => setIdentifier(e.target.value)} placeholder="username" required
               />
             </Field>
             <Field label="Password" htmlFor="login-password" error={fields.password} required>
@@ -165,16 +207,27 @@ export function Login() {
               <button type="button" className="font-medium text-forest-700 hover:underline" onClick={() => { setOtpSent(false); setCode(''); setInfo(''); setDevCode('') }}>
                 Use a different email
               </button>
-              <button type="button" className="font-medium text-forest-700 hover:underline" onClick={() => { setMode('password'); setOtpSent(false); setInfo('') }}>
-                Use password instead
-              </button>
+              {!forcedMode && (
+                <button type="button" className="font-medium text-forest-700 hover:underline" onClick={() => { setMode('password'); setOtpSent(false); setInfo('') }}>
+                  Use password instead
+                </button>
+              )}
             </div>
           </form>
         )}
 
         <p className="mt-6 text-center text-sm text-mute">
-          New to AdOne Social? <Link to="/signup" className="font-semibold text-forest-700 hover:underline">Create a free account</Link>
+          New to AdOne Social?{' '}
+          <Link to={role ? `/signup?role=${role === 'admin' ? 'advertiser' : role}` : '/signup'} className="font-semibold text-forest-700 hover:underline">
+            Create a free account
+          </Link>
         </p>
+        {role && (
+          <p className="mt-2 text-center text-xs text-mute">
+            Wrong role?{' '}
+            <Link to="/login" className="font-medium text-forest-700 hover:underline">See all sign-in options</Link>
+          </p>
+        )}
       </Card>
     </div>
   )

@@ -22,8 +22,12 @@ import (
 	"github.com/adone/adone-social-api/internal/config"
 	"github.com/adone/adone-social-api/internal/database"
 	"github.com/adone/adone-social-api/internal/discover"
+	"github.com/adone/adone-social-api/internal/geo"
+	"github.com/adone/adone-social-api/internal/media"
 	"github.com/adone/adone-social-api/internal/profile"
 	"github.com/adone/adone-social-api/internal/social"
+	"github.com/adone/adone-social-api/internal/storage"
+	"github.com/adone/adone-social-api/internal/upload"
 	"github.com/adone/adone-social-api/pkg/cryptobox"
 	"github.com/adone/adone-social-api/pkg/instagram"
 	"github.com/adone/adone-social-api/pkg/mail"
@@ -127,6 +131,35 @@ func main() {
 		log.Warn("youtube OAuth not configured; YouTube connect returns 503")
 	}
 
+	// Private B2 media storage. Optional outside production; uploads return a
+	// clear 503 when it is not configured, while legacy external URLs keep
+	// working.
+	var b2Client *storage.Client
+	if cfg.B2Configured() {
+		b2Client, err = storage.New(storage.Config{
+			KeyID: cfg.B2KeyID, AppKey: cfg.B2AppKey, Bucket: cfg.B2Bucket,
+			Endpoint: cfg.B2Endpoint, Region: cfg.B2Region, KeyPrefix: cfg.B2KeyPrefix,
+		})
+		if err != nil {
+			log.Error("B2 client init failed", "err", err)
+			os.Exit(1)
+		}
+		pctx, cancel := context.WithTimeout(ctx, 10*time.Second)
+		if err := b2Client.Preflight(pctx); err != nil {
+			log.Error("B2 PREFLIGHT FAILED", "bucket", cfg.B2Bucket, "prefix", cfg.B2KeyPrefix, "err", err)
+		} else {
+			log.Info("B2 ready", "bucket", cfg.B2Bucket, "prefix", cfg.B2KeyPrefix)
+		}
+		cancel()
+	} else {
+		log.Warn("B2 media storage not configured; image uploads are disabled")
+	}
+	signer := media.NewSigner(b2Client, cfg.B2SignedURLTTL)
+	uploadH := upload.NewHandler(b2Client, cfg.B2SignedURLTTL, log)
+	geoH := geo.NewHandler(geo.NewService(geo.Config{
+		BaseURL: cfg.GeoBaseURL, UserAgent: cfg.GeoUserAgent,
+	}, log))
+
 	// Auth module.
 	authRepo := auth.NewRepository(pool)
 	tm := auth.NewTokenManager(cfg.JWTSecret)
@@ -149,19 +182,19 @@ func main() {
 
 	// Profile module.
 	profileRepo := profile.NewRepository(pool)
-	profileSvc := profile.NewService(profileRepo, log)
+	profileSvc := profile.NewService(profileRepo, signer, log)
 	profileH := profile.NewHandler(profileSvc, log)
 
 	// Billboard module.
-	billboardSvc := billboard.NewService(pool)
+	billboardSvc := billboard.NewService(pool, signer)
 	billboardH := billboard.NewHandler(billboardSvc)
 
 	// Discover / public directory.
-	discoverSvc := discover.NewService(pool, billboardSvc)
+	discoverSvc := discover.NewService(pool, billboardSvc, signer)
 	discoverH := discover.NewHandler(discoverSvc)
 
-	// Admin dashboard (read-only).
-	adminSvc := admin.NewService(pool, billboardSvc, log)
+	// Admin dashboard.
+	adminSvc := admin.NewService(pool, billboardSvc, signer, log)
 	adminH := admin.NewHandler(adminSvc, log)
 
 	// Social connections.
@@ -175,8 +208,8 @@ func main() {
 		log.Warn("trusted proxies config", "err", err)
 	}
 	router.Use(requestLogger(log))
-	router.Use(securityHeaders())
-	router.MaxMultipartMemory = 1 << 20
+	router.Use(securityHeaders(cfg.IsProduction()))
+	router.MaxMultipartMemory = upload.MaxImageBytes
 
 	if len(cfg.CORSAllowedOrigins) > 0 {
 		router.Use(cors.New(cors.Config{
@@ -187,6 +220,20 @@ func main() {
 			MaxAge:           12 * time.Hour,
 		}))
 	}
+
+	// Broad per-IP limiter for the whole API. Auth, geocoding and uploads have
+	// tighter endpoint-specific limits on top of this; this one protects the
+	// free-tier instance from naive flooding.
+	apiRL := auth.NewLimiter(240, 60, 10*time.Minute)
+	router.Use(func(c *gin.Context) {
+		if strings.HasPrefix(c.Request.URL.Path, "/api/") && !apiRL.Allow("api:"+c.ClientIP()) {
+			c.Header("Retry-After", "60")
+			response.TooManyRequestsRetry(c, "Too many requests. Please wait a moment and try again.", 60)
+			c.Abort()
+			return
+		}
+		c.Next()
+	})
 
 	router.GET("/health", func(c *gin.Context) {
 		hc, cancel := context.WithTimeout(c.Request.Context(), 3*time.Second)
@@ -199,19 +246,13 @@ func main() {
 			"ok": true, "db": true, "env": cfg.AppEnv,
 			"instagram": cfg.InstagramConfigured(),
 			"youtube":   cfg.YouTubeConfigured(),
+			"b2":        cfg.B2Configured(),
 		})
 	})
 
 	api := router.Group("/api/v1")
 	{
-		api.GET("/catalog", discoverH.Meta)
-		api.GET("/stats", discoverH.Stats)
-		api.GET("/billboards", billboardH.ListPublic)
-		api.GET("/billboards/:uuid", billboardH.GetPublic)
-		api.GET("/influencers", discoverH.ListInfluencers)
-		api.GET("/profiles/:uuid", discoverH.PublicProfile)
-
-		// Auth.
+		// Auth is the only public API surface (plus OAuth callbacks below).
 		a := api.Group("/auth")
 		a.POST("/signup/request-otp", authH.SignupRequestOTP)
 		a.POST("/signup/verify", authH.SignupVerify)
@@ -221,35 +262,55 @@ func main() {
 		a.POST("/login/password", authH.LoginPassword)
 		a.POST("/refresh", authH.Refresh)
 		a.POST("/logout", authH.Logout)
-		aP := a.Group("", auth.RequireAuth(tm))
+		aP := a.Group("", auth.RequireActiveUser(pool, tm))
 		aP.PATCH("/change-password", authH.ChangePassword)
 
-		// Public OAuth callbacks (state binds the user).
+		// Public OAuth callbacks (state binds the user; consent recorded first).
 		api.GET("/social/:platform/callback", socialH.Callback)
 
-		// Authenticated.
-		p := api.Group("", auth.RequireAuth(tm))
+		// Authenticated catalog, directory and listings.
+		requireUser := auth.RequireActiveUser(pool, tm)
+		p := api.Group("", requireUser)
 		p.GET("/auth/me", authH.Me)
+		p.GET("/catalog", discoverH.Meta)
+		p.GET("/stats", discoverH.Stats)
+		p.GET("/billboards", billboardH.ListPublic)
+		p.GET("/billboards/:uuid", billboardH.GetPublic)
+		p.GET("/influencers", discoverH.ListInfluencers)
+		p.GET("/profiles/:uuid", discoverH.PublicProfile)
+
 		p.GET("/profile/me", profileH.Me)
 		p.PATCH("/profile/me", profileH.Update)
+		p.POST("/profile/me/avatar", uploadH.Avatar)
 
 		p.GET("/me/billboards", billboardH.ListMine)
 		p.POST("/me/billboards", billboardH.Create)
+		p.POST("/me/billboards/photos", uploadH.BillboardPhoto)
 		p.GET("/me/billboards/:uuid", billboardH.GetMine)
 		p.PUT("/me/billboards/:uuid", billboardH.Update)
 		p.DELETE("/me/billboards/:uuid", billboardH.Delete)
 
+		p.GET("/geo/search", geoH.Search)
+		p.GET("/geo/reverse", geoH.Reverse)
+
 		p.GET("/social/status", socialH.Status)
+		p.POST("/social/:platform/consent", socialH.Consent)
 		p.GET("/social/connect/:platform", socialH.Connect)
 		p.POST("/social/:platform/sync", socialH.Sync)
 		p.DELETE("/social/:platform", socialH.Disconnect)
 
-		// Admin dashboard — every route is admin-only.
-		adm := api.Group("/admin", auth.RequireAuth(tm), auth.RequireRole("admin"))
+		// Admin — every route is admin-only.
+		adm := api.Group("/admin", requireUser, auth.RequireRole("admin"))
 		adm.GET("/overview", adminH.Overview)
 		adm.GET("/users", adminH.ListUsers)
 		adm.GET("/users/:uuid", adminH.GetUser)
+		adm.PATCH("/users/:uuid", adminH.UpdateUser)
+		adm.DELETE("/users/:uuid", adminH.DeleteUser)
+		adm.PUT("/users/:uuid/profile", adminH.UpdateProfile)
+		adm.DELETE("/users/:uuid/profile", adminH.DeleteProfile)
 		adm.GET("/billboards", adminH.ListBillboards)
+		adm.PATCH("/billboards/:uuid", adminH.UpdateBillboard)
+		adm.DELETE("/billboards/:uuid", adminH.DeleteBillboard)
 		adm.GET("/social-accounts", adminH.ListSocialAccounts)
 	}
 
@@ -311,15 +372,20 @@ func requestLogger(log *slog.Logger) gin.HandlerFunc {
 	}
 }
 
-func securityHeaders() gin.HandlerFunc {
+func securityHeaders(production bool) gin.HandlerFunc {
 	return func(c *gin.Context) {
 		c.Header("X-Content-Type-Options", "nosniff")
 		c.Header("X-Frame-Options", "DENY")
 		c.Header("Referrer-Policy", "strict-origin-when-cross-origin")
-		c.Header("Permissions-Policy", "camera=(), microphone=(), geolocation=()")
-		if !strings.HasPrefix(c.Request.URL.Path, "/api/") && c.Request.URL.Path != "/health" {
+		c.Header("Permissions-Policy", "camera=(), microphone=(), geolocation=(self)")
+		if production {
+			c.Header("Strict-Transport-Security", "max-age=31536000; includeSubDomains")
+		}
+		if strings.HasPrefix(c.Request.URL.Path, "/api/") {
+			c.Header("Cache-Control", "no-store")
+		} else if c.Request.URL.Path != "/health" {
 			c.Header("Content-Security-Policy",
-				"default-src 'self'; img-src 'self' data: blob: https:; style-src 'self' 'unsafe-inline'; script-src 'self'; connect-src 'self'; font-src 'self' data:; frame-ancestors 'none'; base-uri 'self'; form-action 'self'")
+				"default-src 'self'; img-src 'self' data: blob: https:; style-src 'self' 'unsafe-inline'; script-src 'self'; connect-src 'self' https://social-api.adoneads.in; font-src 'self' data:; frame-ancestors 'none'; base-uri 'self'; form-action 'self'")
 		}
 		c.Next()
 	}

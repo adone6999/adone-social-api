@@ -108,6 +108,9 @@ export function SocialPanel() {
   const [loading, setLoading] = useState(true)
   const [busyPlatform, setBusyPlatform] = useState('')
   const [error, setError] = useState('')
+  // Explicit, per-platform consent checkbox state. The backend records an
+  // audited consent row before it will issue an OAuth authorize URL.
+  const [agreed, setAgreed] = useState<Record<string, boolean>>({})
 
   const load = useCallback(async () => {
     setError('')
@@ -126,6 +129,14 @@ export function SocialPanel() {
   const connect = async (platform: 'instagram' | 'youtube') => {
     setError(''); setBusyPlatform(platform)
     try {
+      if (!status?.consents?.[platform]) {
+        const res = await api.socialConsent(platform)
+        setStatus((prev) => prev ? {
+          ...prev,
+          consent_version: res.policy_version || prev.consent_version,
+          consents: { ...(prev.consents || {}), [platform]: true },
+        } : prev)
+      }
       const url = await api.socialConnectURL(platform, '/dashboard?tab=social')
       window.location.assign(url)
       return
@@ -173,6 +184,18 @@ export function SocialPanel() {
     { id: 'instagram' as const, label: 'Instagram', icon: Instagram, colour: 'text-pink-600', desc: 'Show verified followers, posts and account insights from your Instagram professional account.' },
     { id: 'youtube' as const, label: 'YouTube', icon: Youtube, colour: 'text-red-600', desc: 'Show verified subscribers, total views, recent videos and YouTube Analytics.' },
   ]
+  const consentScopes: Record<'instagram' | 'youtube', string[]> = {
+    instagram: [
+      'Your Instagram professional profile, username and profile picture',
+      'Follower count, media count and recent posts',
+      'Account insights (reach and engagement metrics) the platform shares with approved apps',
+    ],
+    youtube: [
+      'Your YouTube channel name, profile picture and subscriber count',
+      'Your public videos and view counts',
+      'YouTube Analytics totals such as views, watch time and subscriber changes',
+    ],
+  }
 
   return (
     <div className="space-y-6">
@@ -212,14 +235,16 @@ export function SocialPanel() {
               </div>
               <div className="flex flex-wrap gap-2">
                 {!acc ? (
-                  <Button
-                    onClick={() => connect(pl.id)}
-                    loading={busy}
-                    disabled={!isConfigured}
-                    icon={<Link2 className="h-4 w-4" />}
-                  >
-                    Connect {pl.label}
-                  </Button>
+                  status?.consents?.[pl.id] ? (
+                    <Button
+                      onClick={() => connect(pl.id)}
+                      loading={busy}
+                      disabled={!isConfigured}
+                      icon={<Link2 className="h-4 w-4" />}
+                    >
+                      Connect {pl.label}
+                    </Button>
+                  ) : null
                 ) : (
                   <>
                     <Button variant="outline" size="sm" loading={busy} onClick={() => sync(pl.id)} icon={<RefreshCw className="h-3.5 w-3.5" />}>
@@ -237,6 +262,58 @@ export function SocialPanel() {
               <Alert tone="info" className="mt-4">
                 {pl.label} connection is not configured on this server yet. Add the {pl.label} app credentials to enable it.
               </Alert>
+            )}
+
+            {!acc && isConfigured && !status?.consents?.[pl.id] && (
+              <div className="mt-4 rounded-xl border border-line bg-surface/70 p-4">
+                <p className="text-sm font-semibold text-ink">Before you connect {pl.label}</p>
+                <p className="mt-1 text-xs leading-relaxed text-body">
+                  AdOne will redirect you to {pl.label} to sign in and approve read-only access. We store the resulting access token encrypted at rest and use it only to display verified statistics on your public creator profile. We never post, message or change anything on your account.
+                </p>
+                <ul className="mt-3 space-y-1.5 text-xs text-body">
+                  {consentScopes[pl.id].map((item) => (
+                    <li key={item} className="flex items-start gap-2">
+                      <span className="mt-1.5 h-1.5 w-1.5 shrink-0 rounded-full bg-forest-500" aria-hidden />
+                      {item}
+                    </li>
+                  ))}
+                </ul>
+                <label className="mt-4 flex cursor-pointer items-start gap-2.5 text-xs leading-relaxed text-ink">
+                  <input
+                    type="checkbox"
+                    checked={Boolean(agreed[pl.id])}
+                    onChange={(e) => setAgreed((prev) => ({ ...prev, [pl.id]: e.target.checked }))}
+                    className="mt-0.5 h-4 w-4 rounded border-line accent-forest-700"
+                  />
+                  <span>
+                    I consent to AdOne reading my {pl.label} data for display on AdOne. I understand I can disconnect at any time, which deletes the stored tokens, and that this consent is recorded in AdOne's audit log (policy {status?.consent_version || 'v1'}).
+                  </span>
+                </label>
+                <div className="mt-3 flex flex-wrap items-center gap-3">
+                  <Button
+                    onClick={() => connect(pl.id)}
+                    loading={busy}
+                    disabled={!agreed[pl.id]}
+                    icon={<Link2 className="h-4 w-4" />}
+                  >
+                    Agree and connect {pl.label}
+                  </Button>
+                  <a
+                    href="https://adoneads.in/privacy-policy"
+                    target="_blank"
+                    rel="noreferrer"
+                    className="text-xs font-medium text-forest-700 hover:underline"
+                  >
+                    Privacy policy
+                  </a>
+                </div>
+              </div>
+            )}
+
+            {!acc && isConfigured && status?.consents?.[pl.id] && (
+              <p className="mt-4 text-xs text-mute">
+                Consent recorded for {pl.label} (policy {status.consent_version}). You can still cancel on the {pl.label} screen and your token will not be stored.
+              </p>
             )}
 
             {acc && (

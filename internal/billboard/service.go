@@ -18,6 +18,7 @@ import (
 
 	"github.com/adone/adone-social-api/internal/auth"
 	"github.com/adone/adone-social-api/internal/catalog"
+	"github.com/adone/adone-social-api/internal/media"
 	"github.com/adone/adone-social-api/pkg/response"
 )
 
@@ -32,29 +33,39 @@ type AppError struct {
 func (e *AppError) Error() string { return e.Message }
 
 type Service struct {
-	pool *pgxpool.Pool
+	pool   *pgxpool.Pool
+	signer *media.Signer
 }
 
-func NewService(pool *pgxpool.Pool) *Service { return &Service{pool: pool} }
+func NewService(pool *pgxpool.Pool, signer *media.Signer) *Service {
+	return &Service{pool: pool, signer: signer}
+}
+
+func (s *Service) sign(key string) string {
+	if s.signer == nil {
+		return ""
+	}
+	return s.signer.Sign(key)
+}
 
 const billboardCols = `b.id, b.uuid::text, b.owner_id, b.title, b.category, b.description, b.address,
 	b.city, b.state, b.pincode, b.latitude, b.longitude, b.width_ft, b.height_ft,
 	b.illuminated, b.availability, to_char(b.available_from, 'YYYY-MM-DD'), b.price_type,
-	b.price_min, b.price_max, b.price_unit, b.currency, b.photo_urls, b.is_active,
+	b.price_min, b.price_max, b.price_unit, b.currency, b.photo_urls, b.photo_keys, b.is_active,
 	b.created_at, b.updated_at`
 
-const ownerCols = `u.uuid::text, p.display_name, p.company_name, p.city, p.state, p.avatar_url`
+const ownerCols = `u.uuid::text, p.display_name, p.company_name, p.city, p.state, p.avatar_url, COALESCE(p.avatar_key, '')`
 
 func scanBillboard(row pgx.Row, withOwner bool) (*Billboard, error) {
 	var b Billboard
 	dest := []any{&b.ID, &b.UUID, &b.OwnerID, &b.Title, &b.Category, &b.Description, &b.Address,
 		&b.City, &b.State, &b.Pincode, &b.Latitude, &b.Longitude, &b.WidthFt, &b.HeightFt,
 		&b.Illuminated, &b.Availability, &b.AvailableFrom, &b.PriceType,
-		&b.PriceMin, &b.PriceMax, &b.PriceUnit, &b.Currency, &b.PhotoURLs, &b.IsActive,
+		&b.PriceMin, &b.PriceMax, &b.PriceUnit, &b.Currency, &b.PhotoURLs, &b.PhotoKeys, &b.IsActive,
 		&b.CreatedAt, &b.UpdatedAt}
 	var owner OwnerSummary
 	if withOwner {
-		dest = append(dest, &owner.UUID, &owner.DisplayName, &owner.CompanyName, &owner.City, &owner.State, &owner.AvatarURL)
+		dest = append(dest, &owner.UUID, &owner.DisplayName, &owner.CompanyName, &owner.City, &owner.State, &owner.AvatarURL, &owner.AvatarKey)
 	}
 	err := row.Scan(dest...)
 	if errors.Is(err, pgx.ErrNoRows) {
@@ -80,7 +91,9 @@ func isHTTPURL(raw string) bool {
 var pincodePattern = regexp.MustCompile(`^[0-9A-Za-z -]{0,12}$`)
 
 // build validates an upsert request into a Billboard (without identity).
-func (s *Service) build(req UpsertRequest) (*Billboard, map[string]string) {
+// ownerUUID is the owner the listing belongs to; uploaded keys must live under
+// that owner's upload prefix.
+func (s *Service) build(req UpsertRequest, ownerUUID string) (*Billboard, map[string]string) {
 	fields := map[string]string{}
 	b := &Billboard{
 		Title:        strings.TrimSpace(req.Title),
@@ -201,38 +214,61 @@ func (s *Service) build(req UpsertRequest) (*Billboard, map[string]string) {
 		}
 		photos = append(photos, p)
 	}
-	if len(photos) > 8 {
-		fields["photo_urls"] = "Add up to 8 photos."
+	seenKeys := map[string]bool{}
+	keys := make([]string, 0, len(req.PhotoKeys))
+	for i, k := range req.PhotoKeys {
+		k = strings.TrimSpace(k)
+		if k == "" {
+			continue
+		}
+		if seenKeys[k] {
+			continue
+		}
+		if len(k) > 600 || !s.signer.IsUploadKey(ownerUUID, k) {
+			fields[fmt.Sprintf("photo_keys.%d", i)] = "This uploaded photo cannot be attached. Upload it again."
+			continue
+		}
+		seenKeys[k] = true
+		keys = append(keys, k)
+	}
+	if len(photos)+len(keys) > 8 {
+		if len(keys) > 0 {
+			fields["photo_keys"] = "Add up to 8 photos."
+		} else {
+			fields["photo_urls"] = "Add up to 8 photos."
+		}
 	}
 	b.PhotoURLs = photos
+	b.PhotoKeys = keys
 	return b, fields
 }
+
+const billboardReturning = `id, uuid::text, owner_id, title, category, description, address, city, state, pincode,
+	latitude, longitude, width_ft, height_ft, illuminated, availability, to_char(available_from, 'YYYY-MM-DD'),
+	price_type, price_min, price_max, price_unit, currency, photo_urls, photo_keys, is_active, created_at, updated_at`
 
 func (s *Service) Create(ctx context.Context, claims *auth.Claims, req UpsertRequest) (*DTO, error) {
 	if claims.Role != "owner" {
 		return nil, &AppError{Status: http.StatusForbidden, Message: "Only space owner accounts can create billboard listings."}
 	}
-	b, fields := s.build(req)
+	b, fields := s.build(req, claims.UUID)
 	if len(fields) > 0 {
 		return nil, &AppError{Status: http.StatusUnprocessableEntity, Message: "Please fix the highlighted fields.", Fields: fields}
 	}
 	row := s.pool.QueryRow(ctx, `INSERT INTO social_billboards
 		(owner_id, title, category, description, address, city, state, pincode, latitude, longitude,
 		 width_ft, height_ft, illuminated, availability, available_from, price_type, price_min, price_max,
-		 price_unit, currency, photo_urls, is_active)
-		VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,$22)
-		RETURNING id, uuid::text, owner_id, title, category, description, address, city, state, pincode,
-		 latitude, longitude, width_ft, height_ft, illuminated, availability,
-		 to_char(available_from, 'YYYY-MM-DD'), price_type, price_min, price_max, price_unit, currency,
-		 photo_urls, is_active, created_at, updated_at`,
+		 price_unit, currency, photo_urls, photo_keys, is_active)
+		VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,$22,$23)
+		RETURNING `+billboardReturning,
 		claims.UserID, b.Title, b.Category, b.Description, b.Address, b.City, b.State, b.Pincode,
 		b.Latitude, b.Longitude, b.WidthFt, b.HeightFt, b.Illuminated, b.Availability, b.AvailableFrom,
-		b.PriceType, b.PriceMin, b.PriceMax, b.PriceUnit, b.Currency, b.PhotoURLs, b.IsActive)
+		b.PriceType, b.PriceMin, b.PriceMax, b.PriceUnit, b.Currency, b.PhotoURLs, b.PhotoKeys, b.IsActive)
 	created, err := scanBillboard(row, false)
 	if err != nil {
 		return nil, err
 	}
-	dto := created.ToDTO(false)
+	dto := created.ToDTO(false, s.sign)
 	return &dto, nil
 }
 
@@ -240,7 +276,34 @@ func (s *Service) Update(ctx context.Context, claims *auth.Claims, uuid string, 
 	if claims.Role != "owner" {
 		return nil, &AppError{Status: http.StatusForbidden, Message: "Only space owner accounts can edit billboard listings."}
 	}
-	b, fields := s.build(req)
+	return s.update(ctx, uuid, claims.UserID, req)
+}
+
+// UpdateAsAdmin edits any listing regardless of owner. Photo keys are still
+// validated against the listing owner's upload prefix.
+func (s *Service) UpdateAsAdmin(ctx context.Context, uuid string, req UpsertRequest) (*DTO, error) {
+	return s.update(ctx, uuid, 0, req)
+}
+
+func (s *Service) update(ctx context.Context, uuid string, ownerID int64, req UpsertRequest) (*DTO, error) {
+	var ownerUUID string
+	var existingKeys []string
+	var existingActive bool
+	err := s.pool.QueryRow(ctx, `SELECT u.uuid::text, b.photo_keys, b.is_active
+		FROM social_billboards b JOIN social_users u ON u.id=b.owner_id
+		WHERE b.uuid=$1 AND ($2::bigint=0 OR b.owner_id=$2)`, uuid, ownerID).
+		Scan(&ownerUUID, &existingKeys, &existingActive)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return nil, &AppError{Status: http.StatusNotFound, Message: "Billboard listing not found."}
+	}
+	if err != nil {
+		return nil, err
+	}
+	b, fields := s.build(req, ownerUUID)
+	if req.IsActive == nil {
+		// Editing a hidden listing must not silently republish it.
+		b.IsActive = existingActive
+	}
 	if len(fields) > 0 {
 		return nil, &AppError{Status: http.StatusUnprocessableEntity, Message: "Please fix the highlighted fields.", Fields: fields}
 	}
@@ -248,16 +311,12 @@ func (s *Service) Update(ctx context.Context, claims *auth.Claims, uuid string, 
 		title=$3, category=$4, description=$5, address=$6, city=$7, state=$8, pincode=$9,
 		latitude=$10, longitude=$11, width_ft=$12, height_ft=$13, illuminated=$14,
 		availability=$15, available_from=$16, price_type=$17, price_min=$18, price_max=$19,
-		price_unit=$20, currency=$21, photo_urls=$22, is_active=$23, updated_at=now()
-		WHERE b.uuid=$1 AND b.owner_id=$2
-		RETURNING b.id, b.uuid::text, b.owner_id, b.title, b.category, b.description, b.address,
-		 b.city, b.state, b.pincode, b.latitude, b.longitude, b.width_ft, b.height_ft,
-		 b.illuminated, b.availability, to_char(b.available_from, 'YYYY-MM-DD'), b.price_type,
-		 b.price_min, b.price_max, b.price_unit, b.currency, b.photo_urls, b.is_active,
-		 b.created_at, b.updated_at`,
-		uuid, claims.UserID, b.Title, b.Category, b.Description, b.Address, b.City, b.State, b.Pincode,
+		price_unit=$20, currency=$21, photo_urls=$22, photo_keys=$23, is_active=$24, updated_at=now()
+		WHERE b.uuid=$1 AND ($2::bigint=0 OR b.owner_id=$2)
+		RETURNING `+billboardReturning,
+		uuid, ownerID, b.Title, b.Category, b.Description, b.Address, b.City, b.State, b.Pincode,
 		b.Latitude, b.Longitude, b.WidthFt, b.HeightFt, b.Illuminated, b.Availability, b.AvailableFrom,
-		b.PriceType, b.PriceMin, b.PriceMax, b.PriceUnit, b.Currency, b.PhotoURLs, b.IsActive)
+		b.PriceType, b.PriceMin, b.PriceMax, b.PriceUnit, b.Currency, b.PhotoURLs, b.PhotoKeys, b.IsActive)
 	updated, err := scanBillboard(row, false)
 	if errors.Is(err, ErrNotFound) {
 		return nil, &AppError{Status: http.StatusNotFound, Message: "Billboard listing not found."}
@@ -265,7 +324,21 @@ func (s *Service) Update(ctx context.Context, claims *auth.Claims, uuid string, 
 	if err != nil {
 		return nil, err
 	}
-	dto := updated.ToDTO(false)
+	// Clean up objects that were detached in this edit.
+	keep := make(map[string]bool, len(updated.PhotoKeys))
+	for _, k := range updated.PhotoKeys {
+		keep[k] = true
+	}
+	var removed []string
+	for _, k := range existingKeys {
+		if k != "" && !keep[k] {
+			removed = append(removed, k)
+		}
+	}
+	if len(removed) > 0 {
+		s.signer.DeleteMany(ctx, removed)
+	}
+	dto := updated.ToDTO(false, s.sign)
 	return &dto, nil
 }
 
@@ -273,13 +346,24 @@ func (s *Service) Delete(ctx context.Context, claims *auth.Claims, uuid string) 
 	if claims.Role != "owner" {
 		return &AppError{Status: http.StatusForbidden, Message: "Only space owner accounts can delete billboard listings."}
 	}
-	tag, err := s.pool.Exec(ctx, `DELETE FROM social_billboards WHERE uuid=$1 AND owner_id=$2`, uuid, claims.UserID)
+	return s.delete(ctx, uuid, claims.UserID)
+}
+
+func (s *Service) DeleteAsAdmin(ctx context.Context, uuid string) error {
+	return s.delete(ctx, uuid, 0)
+}
+
+func (s *Service) delete(ctx context.Context, uuid string, ownerID int64) error {
+	var keys []string
+	err := s.pool.QueryRow(ctx, `DELETE FROM social_billboards
+		WHERE uuid=$1 AND ($2::bigint=0 OR owner_id=$2) RETURNING photo_keys`, uuid, ownerID).Scan(&keys)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return &AppError{Status: http.StatusNotFound, Message: "Billboard listing not found."}
+	}
 	if err != nil {
 		return err
 	}
-	if tag.RowsAffected() == 0 {
-		return &AppError{Status: http.StatusNotFound, Message: "Billboard listing not found."}
-	}
+	s.signer.DeleteMany(ctx, keys)
 	return nil
 }
 
@@ -299,7 +383,7 @@ func (s *Service) ListMine(ctx context.Context, claims *auth.Claims) ([]DTO, err
 		if err != nil {
 			return nil, err
 		}
-		out = append(out, b.ToDTO(false))
+		out = append(out, b.ToDTO(false, s.sign))
 	}
 	return out, rows.Err()
 }
@@ -314,7 +398,7 @@ func (s *Service) GetMine(ctx context.Context, claims *auth.Claims, uuid string)
 	if err != nil {
 		return nil, err
 	}
-	dto := b.ToDTO(false)
+	dto := b.ToDTO(false, s.sign)
 	return &dto, nil
 }
 
@@ -400,7 +484,7 @@ func (s *Service) ListPublic(ctx context.Context, f ListFilter) (*Page, error) {
 		if err != nil {
 			return nil, err
 		}
-		items = append(items, b.ToDTO(true))
+		items = append(items, b.ToDTO(true, s.sign))
 	}
 	if err := rows.Err(); err != nil {
 		return nil, err
@@ -422,7 +506,7 @@ func (s *Service) GetPublic(ctx context.Context, uuid string) (*DTO, error) {
 	if err != nil {
 		return nil, err
 	}
-	dto := b.ToDTO(true)
+	dto := b.ToDTO(true, s.sign)
 	return &dto, nil
 }
 
@@ -442,7 +526,7 @@ func (s *Service) ListByOwner(ctx context.Context, ownerUUID string) ([]DTO, err
 		if err != nil {
 			return nil, err
 		}
-		out = append(out, b.ToDTO(false))
+		out = append(out, b.ToDTO(false, s.sign))
 	}
 	return out, rows.Err()
 }
@@ -647,7 +731,7 @@ func (s *Service) ListAll(ctx context.Context, q string, active *bool, page, per
 		if err != nil {
 			return nil, err
 		}
-		items = append(items, b.ToDTO(true))
+		items = append(items, b.ToDTO(true, s.sign))
 	}
 	if err := rows.Err(); err != nil {
 		return nil, err
@@ -670,7 +754,7 @@ func (s *Service) ListAllByOwner(ctx context.Context, ownerID int64) ([]DTO, err
 		if err != nil {
 			return nil, err
 		}
-		out = append(out, b.ToDTO(false))
+		out = append(out, b.ToDTO(false, s.sign))
 	}
 	return out, rows.Err()
 }

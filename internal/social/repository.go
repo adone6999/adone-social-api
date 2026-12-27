@@ -217,3 +217,26 @@ func (r *Repository) DeleteAccount(ctx context.Context, userID int64, platform s
 	_, err := r.pool.Exec(ctx, `DELETE FROM social_connected_accounts WHERE user_id=$1 AND platform=$2`, userID, platform)
 	return err
 }
+
+// HasConsent reports whether the user has an explicit consent row for this
+// platform and policy version.
+func (r *Repository) HasConsent(ctx context.Context, userID int64, platform, version string) (bool, error) {
+	var ok bool
+	err := r.pool.QueryRow(ctx, `SELECT EXISTS(
+		SELECT 1 FROM social_oauth_consents WHERE user_id=$1 AND platform=$2 AND policy_version=$3
+	)`, userID, platform, version).Scan(&ok)
+	return ok, err
+}
+
+// RecordConsent stores or refreshes the user's explicit consent audit row.
+func (r *Repository) RecordConsent(ctx context.Context, userID int64, platform, version, ip, userAgent string) error {
+	_, err := r.pool.Exec(ctx, `INSERT INTO social_oauth_consents (user_id, platform, policy_version, ip, user_agent)
+		VALUES ($1, $2, $3, $4, $5)
+		ON CONFLICT (user_id, platform, policy_version) DO UPDATE SET
+			consented_at = now(), ip = EXCLUDED.ip, user_agent = EXCLUDED.user_agent`,
+		userID, platform, version, ip, userAgent)
+	if err != nil {
+		return fmt.Errorf("social: record consent: %w", err)
+	}
+	return nil
+}

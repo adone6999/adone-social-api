@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react'
 import { Link } from 'react-router-dom'
 import {
-  ArrowRight, BadgeCheck, Building2, Compass, MapPin, Megaphone, ShieldCheck, Sparkles, Users,
+  ArrowRight, BadgeCheck, Building2, Compass, LogIn, MapPin, Megaphone, ShieldCheck, Sparkles, UserPlus, Users,
 } from 'lucide-react'
 import { api } from '../lib/api'
 import { useCatalog } from '../context/CatalogContext'
@@ -10,8 +10,8 @@ import { Badge, Button } from '../components/ui'
 import { formatNumber } from '../lib/format'
 
 const STEPS = [
-  { n: '01', title: 'Create your profile', text: 'Pick advertiser, billboard owner or influencer. Phone verification keeps the directory real.' },
-  { n: '02', title: 'List or connect', text: 'Owners add static billboards. Influencers connect Instagram and YouTube to verify followers and analytics.' },
+  { n: '01', title: 'Create your profile', text: 'Pick advertiser, billboard owner or influencer. Email verification keeps the directory real.' },
+  { n: '02', title: 'List or connect', text: 'Owners add static billboards with photos and exact map location. Influencers connect Instagram and YouTube to verify followers and analytics.' },
   { n: '03', title: 'Discover and compare', text: 'Advertisers filter by city, category, price or audience and compare options side by side.' },
 ]
 
@@ -23,15 +23,21 @@ const AUDIENCES = [
   },
   {
     role: 'owner', icon: Building2, title: 'For billboard owners',
-    text: 'Publish your static OOH inventory with photos, size, illumination, availability and pricing. Keep listings fresh and let advertisers find your boards.',
-    points: ['Hoarding, unipole, gantry, bus shelter and more', 'Availability and price range controls', 'Public owner profile with all your boards'],
+    text: 'Publish your static OOH inventory with photos, exact map location, size, illumination, availability and pricing. Keep listings fresh and let advertisers find your boards.',
+    points: ['Hoarding, unipole, gantry, bus shelter and more', 'OpenStreetMap exact location picker', 'Availability and price range controls'],
   },
   {
     role: 'influencer', icon: Sparkles, title: 'For influencers',
     text: 'One profile for your content categories, languages, location and rates — with verified Instagram and YouTube stats pulled directly from the platforms you authorise.',
-    points: ['Instagram and YouTube OAuth', 'Followers, media and analytics', 'Fresh data whenever you sync'],
+    points: ['Instagram and YouTube OAuth with consent', 'Followers, media and analytics', 'Fresh data whenever you sync'],
   },
 ]
+
+const ROLE_ENTRY = [
+  { role: 'advertiser', label: 'Advertiser', icon: Megaphone, note: 'Email one-time code sign in' },
+  { role: 'influencer', label: 'Influencer', icon: Sparkles, note: 'Username and password' },
+  { role: 'owner', label: 'Space owner', icon: Building2, note: 'Username and password' },
+] as const
 
 export function Home() {
   const { user } = useAuth()
@@ -39,10 +45,11 @@ export function Home() {
   const [stats, setStats] = useState<{ billboards: number; influencers: number } | null>(null)
 
   useEffect(() => {
+    if (!user) { setStats(null); return }
     let alive = true
     api.stats().then((s) => { if (alive) setStats(s) }).catch(() => {})
     return () => { alive = false }
-  }, [])
+  }, [user?.uuid])
 
   return (
     <div>
@@ -60,40 +67,71 @@ export function Home() {
               Billboards, creators and advertisers — <span className="text-lime">in one place.</span>
             </h1>
             <p className="mt-5 max-w-xl text-base leading-relaxed text-forest-100/85 sm:text-lg">
-              AdOne Social is the public directory for static OOH space and verified digital creators across India.
+              AdOne Social connects advertisers with static OOH space and verified digital creators across India.
               Owners list their boards, influencers connect Instagram and YouTube, and advertisers compare real data.
             </p>
-            <div className="mt-8 flex flex-wrap gap-3">
-              <Link to="/discover?type=billboards">
-                <Button variant="lime" size="lg" icon={<Compass className="h-4 w-4" aria-hidden />}>Explore billboards</Button>
-              </Link>
-              <Link to="/discover?type=influencers">
-                <Button variant="outline" size="lg" className="border-white/20 bg-white/5 text-white hover:bg-white/10" icon={<Users className="h-4 w-4" aria-hidden />}>
-                  Find creators
-                </Button>
-              </Link>
-              {!user && (
-                <Link to="/signup">
-                  <Button variant="ghost" size="lg" className="text-forest-100 hover:bg-white/10 hover:text-white">
-                    Join free <ArrowRight className="h-4 w-4" aria-hidden />
+
+            {user ? (
+              <div className="mt-8 flex flex-wrap gap-3">
+                <Link to="/discover?type=billboards">
+                  <Button variant="lime" size="lg" icon={<Compass className="h-4 w-4" aria-hidden />}>Explore billboards</Button>
+                </Link>
+                <Link to="/discover?type=influencers">
+                  <Button variant="outline" size="lg" className="border-white/20 bg-white/5 text-white hover:bg-white/10" icon={<Users className="h-4 w-4" aria-hidden />}>
+                    Find creators
                   </Button>
                 </Link>
-              )}
-            </div>
-            <div className="mt-10 flex flex-wrap gap-x-8 gap-y-4">
-              <div>
-                <p className="text-2xl font-bold text-white">{stats ? stats.billboards.toLocaleString('en-IN') : '—'}</p>
-                <p className="text-xs uppercase tracking-wider text-forest-200">Active billboards</p>
+                <Link to={user.role === 'admin' ? '/admin' : '/dashboard'}>
+                  <Button variant="ghost" size="lg" className="text-forest-100 hover:bg-white/10 hover:text-white">
+                    Open dashboard <ArrowRight className="h-4 w-4" aria-hidden />
+                  </Button>
+                </Link>
               </div>
-              <div>
-                <p className="text-2xl font-bold text-white">{stats ? stats.influencers.toLocaleString('en-IN') : '—'}</p>
-                <p className="text-xs uppercase tracking-wider text-forest-200">Listed creators</p>
+            ) : (
+              <div className="mt-8">
+                <p className="text-xs font-semibold uppercase tracking-wider text-forest-200">Choose how you want to continue</p>
+                <div className="mt-3 grid gap-3 sm:grid-cols-3">
+                  {ROLE_ENTRY.map((r) => (
+                    <div key={r.role} className="rounded-2xl border border-white/15 bg-white/[0.06] p-4 backdrop-blur">
+                      <div className="flex items-center gap-2">
+                        <span className="flex h-8 w-8 items-center justify-center rounded-lg bg-white/10 text-lime">
+                          <r.icon className="h-4 w-4" aria-hidden />
+                        </span>
+                        <div>
+                          <p className="text-sm font-semibold text-white">{r.label}</p>
+                          <p className="text-[11px] text-forest-200">{r.note}</p>
+                        </div>
+                      </div>
+                      <div className="mt-4 grid gap-2">
+                        <Link to={`/login?role=${r.role}`} className="inline-flex items-center justify-center gap-1.5 rounded-lg bg-lime px-3 py-2 text-xs font-semibold text-forest-950 transition hover:brightness-95">
+                          <LogIn className="h-3.5 w-3.5" aria-hidden /> Log in
+                        </Link>
+                        <Link to={`/signup?role=${r.role}`} className="inline-flex items-center justify-center gap-1.5 rounded-lg border border-white/20 bg-white/5 px-3 py-2 text-xs font-semibold text-white transition hover:bg-white/10">
+                          <UserPlus className="h-3.5 w-3.5" aria-hidden /> Sign up
+                        </Link>
+                      </div>
+                    </div>
+                  ))}
+                </div>
               </div>
-              <div>
-                <p className="text-2xl font-bold text-white">2</p>
-                <p className="text-xs uppercase tracking-wider text-forest-200">Verified social platforms</p>
+            )}
+
+            {user && (
+              <div className="mt-10 flex flex-wrap gap-x-8 gap-y-4">
+                <div>
+                  <p className="text-2xl font-bold text-white">{stats ? stats.billboards.toLocaleString('en-IN') : '—'}</p>
+                  <p className="text-xs uppercase tracking-wider text-forest-200">Active billboards</p>
+                </div>
+                <div>
+                  <p className="text-2xl font-bold text-white">{stats ? stats.influencers.toLocaleString('en-IN') : '—'}</p>
+                  <p className="text-xs uppercase tracking-wider text-forest-200">Listed creators</p>
+                </div>
+                <div>
+                  <p className="text-2xl font-bold text-white">2</p>
+                  <p className="text-xs uppercase tracking-wider text-forest-200">Verified social platforms</p>
+                </div>
               </div>
-            </div>
+            )}
           </div>
 
           <div className="relative animate-rise">
@@ -164,9 +202,12 @@ export function Home() {
                   </li>
                 ))}
               </ul>
-              <div className="mt-auto pt-6">
+              <div className="mt-auto flex flex-wrap gap-3 pt-6">
                 <Link to={`/signup?role=${a.role}`} className="inline-flex items-center gap-1 text-sm font-semibold text-forest-700 hover:text-forest-900">
-                  Join as {a.role === 'owner' ? 'a space owner' : `an ${a.role}`} <ArrowRight className="h-4 w-4" aria-hidden />
+                  Sign up as {a.role === 'owner' ? 'a space owner' : `an ${a.role}`} <ArrowRight className="h-4 w-4" aria-hidden />
+                </Link>
+                <Link to={`/login?role=${a.role}`} className="inline-flex items-center gap-1 text-sm font-semibold text-body hover:text-forest-900">
+                  Log in
                 </Link>
               </div>
             </div>
@@ -190,38 +231,40 @@ export function Home() {
         </div>
       </section>
 
-      {/* Categories */}
-      <section className="container-page py-20">
-        <div className="flex flex-col gap-2 sm:flex-row sm:items-end sm:justify-between">
-          <div>
-            <Badge tone="green">Browse by category</Badge>
-            <h2 className="mt-3 text-3xl font-bold tracking-tight">Find the right format or audience</h2>
+      {/* Categories — only for signed-in visitors; the catalog endpoint is private. */}
+      {user && (
+        <section className="container-page py-20">
+          <div className="flex flex-col gap-2 sm:flex-row sm:items-end sm:justify-between">
+            <div>
+              <Badge tone="green">Browse by category</Badge>
+              <h2 className="mt-3 text-3xl font-bold tracking-tight">Find the right format or audience</h2>
+            </div>
+            <Link to="/discover" className="text-sm font-semibold text-forest-700 hover:text-forest-900">Open full discover →</Link>
           </div>
-          <Link to="/discover" className="text-sm font-semibold text-forest-700 hover:text-forest-900">Open full discover →</Link>
-        </div>
-        <div className="mt-8 grid gap-8 lg:grid-cols-2">
-          <div>
-            <h3 className="text-sm font-semibold uppercase tracking-wider text-mute">Static billboards</h3>
-            <div className="mt-4 flex flex-wrap gap-2">
-              {catalog.billboard_categories.map((c) => (
-                <Link key={c.value} to={`/discover?type=billboards&category=${c.value}`} className="rounded-full border border-line bg-white px-4 py-2 text-sm font-medium text-body shadow-sm transition hover:border-forest-300 hover:bg-forest-50 hover:text-forest-800">
-                  {c.label}
-                </Link>
-              ))}
+          <div className="mt-8 grid gap-8 lg:grid-cols-2">
+            <div>
+              <h3 className="text-sm font-semibold uppercase tracking-wider text-mute">Static billboards</h3>
+              <div className="mt-4 flex flex-wrap gap-2">
+                {catalog.billboard_categories.map((c) => (
+                  <Link key={c.value} to={`/discover?type=billboards&category=${c.value}`} className="rounded-full border border-line bg-white px-4 py-2 text-sm font-medium text-body shadow-sm transition hover:border-forest-300 hover:bg-forest-50 hover:text-forest-800">
+                    {c.label}
+                  </Link>
+                ))}
+              </div>
+            </div>
+            <div>
+              <h3 className="text-sm font-semibold uppercase tracking-wider text-mute">Creator categories</h3>
+              <div className="mt-4 flex flex-wrap gap-2">
+                {catalog.influencer_categories.slice(0, 12).map((c) => (
+                  <Link key={c.value} to={`/discover?type=influencers&category=${c.value}`} className="rounded-full border border-line bg-white px-4 py-2 text-sm font-medium text-body shadow-sm transition hover:border-forest-300 hover:bg-forest-50 hover:text-forest-800">
+                    {c.label}
+                  </Link>
+                ))}
+              </div>
             </div>
           </div>
-          <div>
-            <h3 className="text-sm font-semibold uppercase tracking-wider text-mute">Creator categories</h3>
-            <div className="mt-4 flex flex-wrap gap-2">
-              {catalog.influencer_categories.slice(0, 12).map((c) => (
-                <Link key={c.value} to={`/discover?type=influencers&category=${c.value}`} className="rounded-full border border-line bg-white px-4 py-2 text-sm font-medium text-body shadow-sm transition hover:border-forest-300 hover:bg-forest-50 hover:text-forest-800">
-                  {c.label}
-                </Link>
-              ))}
-            </div>
-          </div>
-        </div>
-      </section>
+        </section>
+      )}
 
       {/* CTA */}
       <section className="container-page pb-4">
@@ -233,12 +276,28 @@ export function Home() {
               Create a free account, complete your profile and start connecting with brands, owners and creators on AdOne.
             </p>
             <div className="mt-7 flex flex-wrap justify-center gap-3">
-              <Link to={user ? '/dashboard' : '/signup'}>
-                <Button variant="lime" size="lg">{user ? 'Go to your dashboard' : 'Create your free account'}</Button>
-              </Link>
-              <Link to="/discover?type=billboards">
-                <Button variant="outline" size="lg" className="border-white/20 bg-white/5 text-white hover:bg-white/10">Browse listings</Button>
-              </Link>
+              {user ? (
+                <>
+                  <Link to={user.role === 'admin' ? '/admin' : '/dashboard'}>
+                    <Button variant="lime" size="lg">Go to your dashboard</Button>
+                  </Link>
+                  <Link to="/discover?type=billboards">
+                    <Button variant="outline" size="lg" className="border-white/20 bg-white/5 text-white hover:bg-white/10">Browse listings</Button>
+                  </Link>
+                </>
+              ) : (
+                <>
+                  <Link to="/signup?role=advertiser">
+                    <Button variant="lime" size="lg">Sign up as advertiser</Button>
+                  </Link>
+                  <Link to="/signup?role=influencer">
+                    <Button variant="outline" size="lg" className="border-white/20 bg-white/5 text-white hover:bg-white/10">Sign up as influencer</Button>
+                  </Link>
+                  <Link to="/signup?role=owner">
+                    <Button variant="outline" size="lg" className="border-white/20 bg-white/5 text-white hover:bg-white/10">Sign up as owner</Button>
+                  </Link>
+                </>
+              )}
             </div>
           </div>
         </div>

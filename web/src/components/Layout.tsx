@@ -49,20 +49,22 @@ export function Layout({ children }: { children: ReactNode }) {
       <header className="sticky top-0 z-40 border-b border-line/80 bg-white/90 backdrop-blur">
         <div className="container-page flex h-16 items-center justify-between gap-4">
           <Logo />
-          <nav className="hidden items-center gap-1 md:flex" aria-label="Main">
-            {NAV.map((item) => (
-              <Link
-                key={item.to}
-                to={item.to}
-                className={cx(
-                  'rounded-lg px-3 py-2 text-sm font-medium transition',
-                  isActive(item.match) ? 'bg-forest-50 text-forest-800' : 'text-body hover:bg-surface hover:text-ink',
-                )}
-              >
-                {item.label}
-              </Link>
-            ))}
-          </nav>
+          {user && (
+            <nav className="hidden items-center gap-1 md:flex" aria-label="Main">
+              {NAV.map((item) => (
+                <Link
+                  key={item.to}
+                  to={item.to}
+                  className={cx(
+                    'rounded-lg px-3 py-2 text-sm font-medium transition',
+                    isActive(item.match) ? 'bg-forest-50 text-forest-800' : 'text-body hover:bg-surface hover:text-ink',
+                  )}
+                >
+                  {item.label}
+                </Link>
+              ))}
+            </nav>
+          )}
           <div className="hidden items-center gap-2 md:flex">
             {user ? (
               <>
@@ -98,10 +100,10 @@ export function Layout({ children }: { children: ReactNode }) {
         {open && (
           <div className="border-t border-line bg-white md:hidden">
             <div className="container-page flex flex-col gap-1 py-3">
-              {NAV.map((item) => (
+              {user && NAV.map((item) => (
                 <Link key={item.to} to={item.to} className="rounded-lg px-3 py-2 text-sm font-medium text-body hover:bg-surface">{item.label}</Link>
               ))}
-              <div className="my-2 border-t border-line" />
+              {user && <div className="my-2 border-t border-line" />}
               {user ? (
                 <>
                   <p className="px-3 pb-1 text-xs text-mute">Signed in as {user.full_name} · {ROLE_LABELS[user.role] || user.role}</p>
@@ -122,9 +124,9 @@ export function Layout({ children }: { children: ReactNode }) {
 
       <main id="main" className="flex-1">{children}</main>
 
-      {count > 0 && (
+      {user && count > 0 && (
         <Link
-          to={user?.role === 'advertiser' ? '/dashboard?tab=compare' : user ? '/dashboard' : '/login'}
+          to={user.role === 'advertiser' ? '/dashboard?tab=compare' : '/dashboard'}
           className="fixed bottom-5 right-5 z-30 inline-flex items-center gap-2 rounded-full bg-forest-900 px-4 py-3 text-sm font-medium text-white shadow-lift transition hover:bg-forest-800"
         >
           <Scale className="h-4 w-4 text-lime" aria-hidden />
@@ -143,8 +145,14 @@ export function Layout({ children }: { children: ReactNode }) {
           <div>
             <p className="text-xs font-semibold uppercase tracking-wider text-mute">Explore</p>
             <ul className="mt-3 space-y-2 text-sm">
-              <li><Link to="/discover?type=billboards" className="text-body hover:text-forest-700">Static billboards</Link></li>
-              <li><Link to="/discover?type=influencers" className="text-body hover:text-forest-700">Influencers & creators</Link></li>
+              {user ? (
+                <>
+                  <li><Link to="/discover?type=billboards" className="text-body hover:text-forest-700">Static billboards</Link></li>
+                  <li><Link to="/discover?type=influencers" className="text-body hover:text-forest-700">Influencers & creators</Link></li>
+                </>
+              ) : (
+                <li><Link to="/login" className="text-body hover:text-forest-700">Sign in to explore</Link></li>
+              )}
               <li><Link to="/signup" className="text-body hover:text-forest-700">Create an account</Link></li>
               <li><Link to="/login" className="text-body hover:text-forest-700">Sign in</Link></li>
             </ul>

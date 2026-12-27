@@ -29,6 +29,10 @@ import (
 
 const stateTTL = 15 * time.Minute
 
+// ConsentPolicyVersion identifies the consent text the user agreed to. Bump
+// it when the disclosure changes so everyone is asked again.
+const ConsentPolicyVersion = "v1"
+
 type Service struct {
 	repo *Repository
 	box  *cryptobox.Box
@@ -97,9 +101,11 @@ func accountDTO(a *Account) AccountDTO {
 }
 
 type StatusResponse struct {
-	InstagramConfigured bool         `json:"instagram_configured"`
-	YouTubeConfigured   bool         `json:"youtube_configured"`
-	Accounts            []AccountDTO `json:"accounts"`
+	InstagramConfigured bool            `json:"instagram_configured"`
+	YouTubeConfigured   bool            `json:"youtube_configured"`
+	ConsentVersion      string          `json:"consent_version"`
+	Consents            map[string]bool `json:"consents"`
+	Accounts            []AccountDTO    `json:"accounts"`
 }
 
 func (s *Service) Status(ctx context.Context, userID int64) (*StatusResponse, error) {
@@ -111,11 +117,40 @@ func (s *Service) Status(ctx context.Context, userID int64) (*StatusResponse, er
 	for _, a := range accounts {
 		out = append(out, accountDTO(a))
 	}
+	consents := map[string]bool{}
+	for _, platform := range []string{"instagram", "youtube"} {
+		ok, err := s.repo.HasConsent(ctx, userID, platform, ConsentPolicyVersion)
+		if err != nil {
+			return nil, err
+		}
+		consents[platform] = ok
+	}
 	return &StatusResponse{
 		InstagramConfigured: s.cfg.InstagramConfigured(),
 		YouTubeConfigured:   s.cfg.YouTubeConfigured(),
+		ConsentVersion:      ConsentPolicyVersion,
+		Consents:            consents,
 		Accounts:            out,
 	}, nil
+}
+
+// RecordConsent records an explicit, audited consent for connecting a social
+// platform. The user must call this before ConnectURL returns a provider URL.
+func (s *Service) RecordConsent(ctx context.Context, claims *auth.Claims, platform, ip, userAgent string) error {
+	platform = strings.ToLower(strings.TrimSpace(platform))
+	if platform != "instagram" && platform != "youtube" {
+		return &AppError{Status: http.StatusNotFound, Code: "unknown_platform", Message: "Unknown social platform."}
+	}
+	if claims.Role != "influencer" {
+		return &AppError{Status: http.StatusForbidden, Code: "role", Message: "Only influencer accounts can connect Instagram or YouTube."}
+	}
+	if len(ip) > 64 {
+		ip = ip[:64]
+	}
+	if len(userAgent) > 300 {
+		userAgent = userAgent[:300]
+	}
+	return s.repo.RecordConsent(ctx, claims.UserID, platform, ConsentPolicyVersion, ip, userAgent)
 }
 
 func sanitizeRedirect(raw string) string {
@@ -150,6 +185,17 @@ func (s *Service) ConnectURL(ctx context.Context, claims *auth.Claims, platform,
 		}
 	default:
 		return "", &AppError{Status: http.StatusNotFound, Code: "unknown_platform", Message: "Unknown social platform."}
+	}
+	consented, err := s.repo.HasConsent(ctx, claims.UserID, platform, ConsentPolicyVersion)
+	if err != nil {
+		return "", err
+	}
+	if !consented {
+		return "", &AppError{
+			Status:  http.StatusForbidden,
+			Code:    "consent_required",
+			Message: "Review and accept the data-sharing consent before connecting your account.",
+		}
 	}
 	state, err := token.New()
 	if err != nil {
@@ -806,6 +852,19 @@ func (h *Handler) Connect(c *gin.Context) {
 		return
 	}
 	response.OK(c, "ok", gin.H{"url": u})
+}
+
+func (h *Handler) Consent(c *gin.Context) {
+	claims, ok := auth.Current(c)
+	if !ok {
+		response.Unauthorized(c, "authentication required")
+		return
+	}
+	if err := h.svc.RecordConsent(c.Request.Context(), claims, c.Param("platform"), c.ClientIP(), c.Request.UserAgent()); err != nil {
+		h.fail(c, err)
+		return
+	}
+	response.OK(c, "Consent recorded.", gin.H{"platform": strings.ToLower(strings.TrimSpace(c.Param("platform"))), "policy_version": ConsentPolicyVersion})
 }
 
 func (h *Handler) Callback(c *gin.Context) {

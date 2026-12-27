@@ -34,6 +34,12 @@ func newLimiter(perMinute, burst int, ttl time.Duration) *ratelimit.Limiter {
 	return l
 }
 
+// NewLimiter creates a limiter that SweepRateLimits also cleans up, so other
+// handlers (uploads, geocoding, admin writes) share the same sweeper.
+func NewLimiter(perMinute, burst int, ttl time.Duration) *ratelimit.Limiter {
+	return newLimiter(perMinute, burst, ttl)
+}
+
 type Handler struct {
 	svc    *Service
 	log    *slog.Logger

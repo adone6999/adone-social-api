@@ -76,3 +76,22 @@ services:
         sync: false
       - key: YOUTUBE_CLIENT_SECRET
         sync: false
+      # Backblaze B2 private media storage (required in production).
+      # Uploads live under <B2_KEY_PREFIX>/social/uploads/...
+      - key: B2_KEY_ID
+        sync: false
+      - key: B2_APP_KEY
+        sync: false
+      - key: B2_BUCKET
+        value: adone-test
+      - key: B2_ENDPOINT
+        value: https://s3.us-east-005.backblazeb2.com
+      - key: B2_REGION
+        value: us-east-005
+      - key: B2_KEY_PREFIX
+        value: dev
+      # OpenStreetMap Nominatim proxy (address search / reverse geocoding)
+      - key: GEO_BASE_URL
+        value: https://nominatim.openstreetmap.org
+      - key: GEO_USER_AGENT
+        value: AdOneSocial/1.0 (https://social.adoneads.in)

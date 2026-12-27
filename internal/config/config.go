@@ -55,6 +55,21 @@ type Config struct {
 	// first boot when no admin exists. Leave empty to skip bootstrap.
 	AdminUsername string
 	AdminPassword string
+
+	// Backblaze B2 (S3-compatible) private media storage. Configured as a
+	// group; when absent, uploads are disabled and legacy external URLs keep
+	// working.
+	B2KeyID        string
+	B2AppKey       string
+	B2Bucket       string
+	B2Endpoint     string
+	B2Region       string
+	B2KeyPrefix    string
+	B2SignedURLTTL time.Duration
+
+	// OpenStreetMap Nominatim proxy for the exact-location picker.
+	GeoBaseURL  string
+	GeoUserAgent string
 }
 
 func (c *Config) IsProduction() bool {
@@ -71,6 +86,10 @@ func (c *Config) YouTubeConfigured() bool {
 
 func (c *Config) MailConfigured() bool {
 	return (c.SMTPHost != "" && c.SMTPFrom != "") || c.ResendAPIKey != ""
+}
+
+func (c *Config) B2Configured() bool {
+	return c.B2KeyID != "" && c.B2AppKey != "" && c.B2Bucket != "" && c.B2Endpoint != "" && c.B2Region != ""
 }
 
 // Load reads and validates the environment. A partial configuration for a
@@ -101,6 +120,15 @@ func Load() (*Config, error) {
 		ResendAPIKey:         strings.TrimSpace(os.Getenv("RESEND_API_KEY")),
 		AdminUsername:        strings.TrimSpace(os.Getenv("ADMIN_USERNAME")),
 		AdminPassword:        os.Getenv("ADMIN_PASSWORD"),
+		B2KeyID:              strings.TrimSpace(os.Getenv("B2_KEY_ID")),
+		B2AppKey:             strings.TrimSpace(os.Getenv("B2_APP_KEY")),
+		B2Bucket:             strings.TrimSpace(os.Getenv("B2_BUCKET")),
+		B2Endpoint:           strings.TrimRight(strings.TrimSpace(os.Getenv("B2_ENDPOINT")), "/"),
+		B2Region:             strings.TrimSpace(os.Getenv("B2_REGION")),
+		B2KeyPrefix:          strings.Trim(strings.TrimSpace(os.Getenv("B2_KEY_PREFIX")), "/"),
+		B2SignedURLTTL:       15 * time.Minute,
+		GeoBaseURL:           strings.TrimRight(strings.TrimSpace(env("GEO_BASE_URL", "https://nominatim.openstreetmap.org")), "/"),
+		GeoUserAgent:         env("GEO_USER_AGENT", "AdOneSocial/1.0 (https://social.adoneads.in)"),
 	}
 	if c.AppBaseURL == "" {
 		c.AppBaseURL = c.PublicBaseURL
@@ -202,6 +230,24 @@ func Load() (*Config, error) {
 	}
 	if !c.YouTubeConfigured() && (c.YouTubeClientID != "" || c.YouTubeClientSecret != "") {
 		return nil, errors.New("config: set YOUTUBE_CLIENT_ID and YOUTUBE_CLIENT_SECRET together (or leave both empty)")
+	}
+	// B2 is a group too: a half-configured bucket must fail at boot, not on the
+	// first owner upload.
+	b2Parts := []string{c.B2KeyID, c.B2AppKey, c.B2Bucket, c.B2Endpoint, c.B2Region}
+	setParts := 0
+	for _, p := range b2Parts {
+		if p != "" {
+			setParts++
+		}
+	}
+	if setParts > 0 && setParts < len(b2Parts) {
+		return nil, errors.New("config: set B2_KEY_ID, B2_APP_KEY, B2_BUCKET, B2_ENDPOINT and B2_REGION together (or leave all empty)")
+	}
+	if c.IsProduction() && !c.B2Configured() {
+		return nil, errors.New("config: B2 media storage is required in production")
+	}
+	if c.B2SignedURLTTL <= 0 {
+		c.B2SignedURLTTL = 15 * time.Minute
 	}
 	return c, nil
 }

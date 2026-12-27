@@ -1,13 +1,17 @@
 # adone-social-api
 
-A standalone Go + Postgres + React service for **AdOne Social** — the public
-directory that connects three audiences in one place:
+A standalone Go + Postgres + React service for **AdOne Social** — the
+private, sign-in-only marketplace directory that connects three audiences:
 
 | Role | What they do |
 |---|---|
-| **Advertiser** | Discover static billboards and creators, compare options side by side |
-| **Space owner** | List static OOH billboards (category, location, size, price, availability, photos) |
-| **Influencer / creator** | Build a public creator profile and connect Instagram + YouTube to show verified metrics |
+| **Advertiser** | Sign in with email OTP, discover static billboards and creators, compare options side by side |
+| **Space owner** | List static OOH billboards (category, exact map location, size, price, availability, B2 photos) |
+| **Influencer / creator** | Build a creator profile and connect Instagram + YouTube to show verified metrics |
+
+Only the marketing home page (`/`), login and signup are public. Every catalog,
+billboard, influencer, profile, map and stats endpoint requires a signed-in
+session; direct links to data pages redirect to `/login`.
 
 It is deliberately **separate** from the existing AdOne backends
 (`adone-fielders-api`, `adone-center-api`, `adone-hub-api`) and the existing
@@ -16,8 +20,11 @@ prefix, created by an embedded migration on boot.
 
 - **Backend:** Go 1.23, Gin, pgx/v5, port `8104`
 - **Database:** Supabase Postgres (or any Postgres 14+) — schema `social_*`
-- **Frontend:** React 18 + Vite 6 + TypeScript + Tailwind CSS 4, built into the
-  same binary and served at `/`
+- **Frontend:** React 18 + Vite 6 + TypeScript + Tailwind CSS 4; shipped in the
+  binary at `/` and as a static build on GitHub Pages (`social.adoneads.in`)
+- **Media:** Backblaze B2 private bucket, short-lived signed URLs only
+- **Maps/geocoding:** Leaflet + OpenStreetMap tiles (build-time
+  `VITE_MAP_TILE_URL`) and an authenticated backend Nominatim proxy
 - **Deploy:** one container on Render (`Dockerfile`), health check `GET /health`
 
 ---
@@ -29,16 +36,18 @@ prefix, created by an embedded migration on boot.
 - One role per account: `advertiser`, `owner`, `influencer`, `admin`.
 - **Owners and influencers** sign up and log in with a **username + password**.
   Email and phone are optional profile details for these roles.
-- **Advertisers** sign up and log in with **email OTP** (6-digit codes, 10
-  minute expiry, hashed with HMAC using `OTP_PEPPER`). An advertiser can also
-  set a password and sign in with email + password; phone is required.
+- **Advertisers** sign up and log in with **email OTP only** (6-digit codes, 10
+  minute expiry, hashed with HMAC using `OTP_PEPPER`). Password auth is refused
+  for advertiser accounts.
 - **Admin** has no public signup and no email login. One admin account is
   bootstrapped from `ADMIN_USERNAME` + `ADMIN_PASSWORD` on boot when no admin
-  exists, and signs in with username + password. The admin dashboard
-  (`/admin`) is read-only and shows all users, profiles, billboards, connected
-  social accounts and metric snapshots.
-- Passwords use bcrypt (8–72 characters). Login accepts a username or an email
-  as `identifier`.
+  exists, and signs in with username + password. The admin dashboard (`/admin`)
+  manages all users (edit identity/role/status/password, suspend, cascade
+  delete), profiles and billboards, and shows all connected social accounts and
+  metric snapshots. Self-delete and removing/suspending the last active admin
+  are blocked server-side.
+- Passwords use bcrypt (8–72 characters). Owner, influencer and admin login
+  uses username (or email) + password.
 - JWT access tokens (1 hour, claims `uid`, `uuid`, `role`, `email`) + rotating
   opaque refresh tokens stored hashed in `social_sessions` (30 days). Refresh
   tokens are single-use.
@@ -49,22 +58,30 @@ prefix, created by an embedded migration on boot.
 ### Static billboards (owners)
 
 - Full CRUD from the owner dashboard.
-- Fields: title, category, description, address/locality, city, state, pincode,
-  optional lat/lng, width/height in feet, illuminated flag, availability
-  (`available` / `booked` / `coming_soon`), available-from date, price
-  (`none` / `fixed` / `range` with unit), up to 8 photo URLs, active flag.
-- Public discovery filters: search text, category, city, state, availability,
+- Fields: title, category, description, address/locality, exact latitude/longitude
+  picked on an OpenStreetMap map (click, drag marker, or address search visible
+  to signed-in advertisers), city, state, pincode, width/height in feet,
+  illuminated flag, availability (`available` / `booked` / `coming_soon`),
+  available-from date, price (`none` / `fixed` / `range` with unit), up to 8
+  uploaded photos, active flag.
+- Photos upload to private B2 storage (JPEG/PNG/WebP, max 8 MB); the API returns
+  fresh 15-minute signed URLs, never public URLs.
+- Signed-in discovery filters: search text, category, city, state, availability,
   price type, min/max price, sort (`newest`, `oldest`, `price_asc`,
   `price_desc`) with pagination.
 
 ### Creators and social verification
 
-- Public creator directory filtered by search, category, city, state, language,
+- Signed-in creator directory filtered by search, category, city, state, language,
   platform connected, min/max followers; sorted by audience (`default`),
   newest, name or lowest rate.
-- Public profile page `/profile/:uuid` shows profile details, connected
-  platforms, media and analytics overview and rate range.
+- Profile page `/profile/:uuid` shows profile details, connected platforms,
+  media and analytics overview and rate range.
 - Only `influencer` accounts can connect social platforms.
+- Before any OAuth redirect, the influencer must explicitly consent in the UI.
+  The backend records the consent (policy version, IP, user agent) and returns
+  `403 consent_required` from the connect endpoint until it exists. See
+  [docs/OAUTH_APP_REVIEW.md](docs/OAUTH_APP_REVIEW.md).
 
 **Instagram — Meta "Instagram API with Unified Login"**
 
@@ -97,13 +114,19 @@ prefix, created by an embedded migration on boot.
 - Disconnecting deletes the stored tokens and best-effort revokes Google tokens;
   the public profile stops showing that platform.
 
-### Public privacy
+### Privacy and session security
 
-- Public APIs never return email addresses or phone numbers.
+- The home page, login and signup are public; every data API returns `401`
+  without a session and the SPA redirects other pages to `/login`.
+- APIs never return email addresses or phone numbers to other users.
+- Account status and role are re-read from Postgres on every authenticated
+  request, so suspension or deletion takes effect immediately.
 - Advertisers, owners and creators do not contact each other directly on the
-  platform; the public profile points to the AdOne team.
+  platform.
 - Profiles have an `is_listed` switch; owners and creators can stay hidden from
-  the public directory while still using the dashboard.
+  the directory while still using the dashboard.
+- Media lives in a private B2 bucket and is only served through short-lived
+  signed URLs (15 minutes) to signed-in users.
 
 ---
 
@@ -385,18 +408,25 @@ All responses use the standard AdOne envelope:
 
 Authenticated routes use `Authorization: Bearer <access_token>`.
 
-### Public
+### Authenticated (session required)
+
+`GET /health` and the auth endpoints below are the only unauthenticated HTTP
+surfaces (plus the OAuth callback redirect). All data endpoints live in the
+authenticated group and return `401` without a valid bearer token.
 
 | Method | Path | Description |
 |---|---|---|
-| `GET` | `/health` | Liveness + DB ping + which OAuth providers are configured |
+| `GET` | `/health` | Liveness + DB ping + which OAuth providers and B2 are configured |
 | `GET` | `/api/v1/catalog` | Roles, categories, collaboration types, languages, availability, price types, Indian states |
 | `GET` | `/api/v1/stats` | Counts of active billboards and listed influencers |
-| `GET` | `/api/v1/billboards` | Paginated public billboard search/filter |
-| `GET` | `/api/v1/billboards/:uuid` | Public billboard detail with owner summary |
-| `GET` | `/api/v1/influencers` | Paginated public influencer search/filter |
-| `GET` | `/api/v1/profiles/:uuid` | Public profile (owner: billboards; influencer: socials + analytics) |
-| `GET` | `/api/v1/social/:platform/callback` | OAuth callback (browser redirect) |
+| `GET` | `/api/v1/billboards` | Paginated billboard search/filter |
+| `GET` | `/api/v1/billboards/:uuid` | Billboard detail with exact map location, address, coordinates and owner summary |
+| `GET` | `/api/v1/influencers` | Paginated influencer search/filter |
+| `GET` | `/api/v1/profiles/:uuid` | Profile (owner: billboards; influencer: socials + analytics) |
+| `GET` | `/api/v1/geo/search` | OpenStreetMap address search (authenticated backend proxy) |
+| `GET` | `/api/v1/geo/reverse` | Reverse geocode lat/lon (authenticated backend proxy) |
+| `POST` | `/api/v1/social/:platform/consent` | Record explicit OAuth consent (influencer only) |
+| `GET` | `/api/v1/social/:platform/callback` | OAuth callback (public redirect, state-bound) |
 
 ### Auth
 
@@ -419,28 +449,36 @@ Authenticated routes use `Authorization: Bearer <access_token>`.
 |---|---|---|
 | `GET` | `/api/v1/profile/me` | User + profile |
 | `PATCH` | `/api/v1/profile/me` | Partial profile update |
+| `POST` | `/api/v1/profile/me/avatar` | Upload avatar image to private B2 (multipart `file`, max 8 MB) |
 | `GET` | `/api/v1/me/billboards` | Owner's listings (including hidden) |
 | `POST` | `/api/v1/me/billboards` | Create listing (owner only) |
+| `POST` | `/api/v1/me/billboards/photos` | Upload billboard photo to private B2 (owner only) |
 | `GET` | `/api/v1/me/billboards/:uuid` | Owner's listing detail |
 | `PUT` | `/api/v1/me/billboards/:uuid` | Update listing (owner only) |
 | `DELETE` | `/api/v1/me/billboards/:uuid` | Delete listing (owner only) |
-| `GET` | `/api/v1/social/status` | Configured providers + connected accounts (no tokens) |
-| `GET` | `/api/v1/social/connect/:platform` | Create single-use state, return provider URL (influencer only) |
+| `GET` | `/api/v1/social/status` | Configured providers, consent state + connected accounts (no tokens) |
+| `GET` | `/api/v1/social/connect/:platform` | Create single-use state, return provider URL (influencer + recorded consent) |
 | `POST` | `/api/v1/social/:platform/sync` | Refresh profile/media/analytics |
 | `DELETE` | `/api/v1/social/:platform` | Disconnect and delete stored tokens |
 
 ### Admin (role `admin` only)
 
-All admin routes require a bearer token whose role is `admin`. They are
-read-only and never return password hashes or OAuth access/refresh tokens —
-only `has_password` / `has_access_token` booleans.
+All admin routes require a bearer token whose role is `admin`. They never return
+password hashes or OAuth access/refresh tokens — only `has_password` /
+`has_access_token` booleans.
 
 | Method | Path | Description |
 |---|---|---|
 | `GET` | `/api/v1/admin/overview` | Counts of users, profiles, billboards, social accounts, snapshots |
 | `GET` | `/api/v1/admin/users` | Paginated all users with roles, profiles, billboard counts and connected accounts |
 | `GET` | `/api/v1/admin/users/:uuid` | Full user detail: profile, billboards, social accounts and metric snapshots |
+| `PATCH` | `/api/v1/admin/users/:uuid` | Edit full name, username, email, phone, role, status and set/reset password |
+| `DELETE` | `/api/v1/admin/users/:uuid` | Cascade-delete a user and their profile, billboards, socials and B2 files |
+| `PUT` | `/api/v1/admin/users/:uuid/profile` | Edit any user's profile |
+| `DELETE` | `/api/v1/admin/users/:uuid/profile` | Delete a profile row and its avatar |
 | `GET` | `/api/v1/admin/billboards` | All billboards including inactive, with owner info and search/filter/pagination |
+| `PATCH` | `/api/v1/admin/billboards/:uuid` | Edit any billboard listing |
+| `DELETE` | `/api/v1/admin/billboards/:uuid` | Delete any billboard and its B2 photos |
 | `GET` | `/api/v1/admin/social-accounts` | All connected social accounts with owner info (no tokens) |
 
 ---
@@ -451,15 +489,19 @@ only `has_password` / `has_access_token` booleans.
 adone-social-api/
 ├── cmd/server/main.go          # wiring, middleware, SPA fallback, graceful shutdown
 ├── internal/
-│   ├── admin/                  # read-only admin dashboard API (users, billboards, socials)
+│   ├── admin/                  # full admin management API (users, profiles, billboards, socials)
 │   ├── auth/                   # username/password + OTP auth, sessions, JWT, role middleware
 │   ├── catalog/                # controlled vocabularies (role, categories, languages...)
 │   ├── config/                 # env loading + production validation
-│   ├── database/               # pgx pool, embedded migrations (0001, 0002)
-│   ├── discover/               # public influencer search, public profiles, catalog, stats
-│   ├── billboard/              # owner billboard CRUD + public search
-│   ├── profile/                # profile read/update
-│   └── social/                 # OAuth connect/callback, encrypted tokens, sync, status
+│   ├── database/               # pgx pool, embedded migrations (0001-0003)
+│   ├── discover/               # influencer search, profiles, catalog, stats
+│   ├── geo/                    # authenticated OpenStreetMap Nominatim proxy (cache + limits)
+│   ├── media/                  # nil-safe B2 signer / cleanup wrapper
+│   ├── storage/                # stdlib-only B2 S3-compatible upload + presigned GET
+│   ├── upload/                 # authenticated B2 image uploads (sniffed, 8 MB cap)
+│   ├── billboard/              # owner billboard CRUD + signed photo URLs
+│   ├── profile/                # profile read/update + private avatar
+│   └── social/                 # consent-gated OAuth connect/callback, tokens, sync, status
 ├── pkg/
 │   ├── cryptobox/              # AES-256-GCM sealing for OAuth tokens
 │   ├── instagram/              # Meta Unified Login read client
@@ -477,7 +519,8 @@ adone-social-api/
 
 ## Operational notes
 
-- **Rate limits:** per-IP in-memory buckets on OTP and auth routes; swept every
+- **Rate limits:** per-IP in-memory buckets on OTP and auth routes, plus a broad
+  API limiter, per-user upload limits and per-user geocoding limits; swept every
   10 minutes. Rate limits reset on restart, which is acceptable for a single
   Render instance; move to a shared store before scaling to multiple instances.
 - **Migrations:** `internal/database/sql/*.sql` are embedded and applied in
@@ -486,10 +529,15 @@ adone-social-api/
 - **SPA routing:** any non-`/api` GET that is not a static file returns
   `web/dist/index.html`, so deep links like `/discover`, `/billboard/:uuid` and
   `/profile/:uuid` work on refresh.
-- **CSP:** the Go server sets a strict Content-Security-Policy for the SPA
-  (`img-src` allows `https:` for owner photos and platform avatars; scripts are
-  self-only). If you add third-party scripts or embeds, update
-  `securityHeaders()` in `cmd/server/main.go`.
+- **CSP:** the Go server sets a strict Content-Security-Policy for the SPA and
+  `web/index.html` carries the same policy as a meta tag for GitHub Pages
+  (`img-src` allows `https:` for signed B2 URLs, OSM tiles and platform avatars;
+  scripts are self-only). If you add third-party scripts or embeds, update both
+  `securityHeaders()` in `cmd/server/main.go` and the meta tag.
+- **Maps:** `web` reads `VITE_MAP_TILE_URL` at build time; app code has no public
+  tile fallback. Build/deploy scripts set it (OpenStreetMap tiles with an
+  identifying User-Agent) for production Pages builds. Without it the map shows
+  exact coordinates and address on a marker-only canvas.
 - **Health check semantics:** `/health` returns 503 if the database ping fails,
   so Render will not route traffic to an instance that cannot read Postgres.
 - **Admin bootstrap:** `ADMIN_USERNAME`/`ADMIN_PASSWORD` create the single

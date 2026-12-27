@@ -1,8 +1,12 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
+import { ImagePlus, Trash2 } from 'lucide-react'
 import { api, ApiError } from '../lib/api'
 import type { MeResponse, Profile, Role } from '../lib/types'
 import { useCatalog } from '../context/CatalogContext'
-import { Alert, Button, Card, ChipToggle, Field, Input, Select, Textarea } from './ui'
+import { Alert, Avatar, Button, Card, ChipToggle, Field, Input, Select, Textarea } from './ui'
+
+const ACCEPTED_TYPES = ['image/jpeg', 'image/png', 'image/webp']
+const MAX_AVATAR_BYTES = 8 * 1024 * 1024
 
 interface Props {
   me: MeResponse
@@ -22,7 +26,12 @@ export function ProfileForm({ me, onSaved }: Props) {
   const [stateName, setStateName] = useState(me.profile.state)
   const [country, setCountry] = useState(me.profile.country || 'India')
   const [website, setWebsite] = useState(me.profile.website)
-  const [avatarUrl, setAvatarUrl] = useState(me.profile.avatar_url)
+  const [avatarKey, setAvatarKey] = useState(me.profile.avatar_key || '')
+  const [avatarUrl, setAvatarUrl] = useState(me.profile.avatar_key ? '' : me.profile.avatar_url)
+  const [avatarPreview, setAvatarPreview] = useState(me.profile.avatar_url)
+  const [avatarUploading, setAvatarUploading] = useState(false)
+  const [avatarError, setAvatarError] = useState('')
+  const avatarInputRef = useRef<HTMLInputElement | null>(null)
   const [industry, setIndustry] = useState(me.profile.industry)
   const [isListed, setIsListed] = useState(me.profile.is_listed)
   const [categories, setCategories] = useState<string[]>(me.profile.content_categories || [])
@@ -43,7 +52,12 @@ export function ProfileForm({ me, onSaved }: Props) {
     const p: Profile = me.profile
     setDisplayName(p.display_name); setCompanyName(p.company_name); setBio(p.bio)
     setCity(p.city); setStateName(p.state); setCountry(p.country || 'India')
-    setWebsite(p.website); setAvatarUrl(p.avatar_url); setIndustry(p.industry)
+    setWebsite(p.website)
+    setAvatarKey(p.avatar_key || '')
+    setAvatarUrl(p.avatar_key ? '' : p.avatar_url)
+    setAvatarPreview(p.avatar_url)
+    setAvatarError('')
+    setIndustry(p.industry)
     setIsListed(p.is_listed)
     setCategories(p.content_categories || []); setLanguages(p.languages || []); setCollabs(p.collaboration_types || [])
     setRateMin(p.rate_min ? String(p.rate_min) : ''); setRateMax(p.rate_max ? String(p.rate_max) : '')
@@ -52,6 +66,39 @@ export function ProfileForm({ me, onSaved }: Props) {
   const toggle = (list: string[], set: (v: string[]) => void, value: string, max: number) => {
     if (list.includes(value)) set(list.filter((v) => v !== value))
     else if (list.length < max) set([...list, value])
+  }
+
+  const onPickAvatar = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0]
+    e.target.value = ''
+    if (!file) return
+    setAvatarError('')
+    if (!ACCEPTED_TYPES.includes(file.type)) {
+      setAvatarError('Use a JPEG, PNG or WebP image.')
+      return
+    }
+    if (file.size > MAX_AVATAR_BYTES) {
+      setAvatarError('Image must be 8 MB or smaller.')
+      return
+    }
+    setAvatarUploading(true)
+    try {
+      const res = await api.uploadAvatar(file)
+      setAvatarKey(res.key)
+      setAvatarUrl('')
+      setAvatarPreview(res.url)
+    } catch (err) {
+      setAvatarError(err instanceof ApiError ? err.message : 'Could not upload the image. Please try again.')
+    } finally {
+      setAvatarUploading(false)
+    }
+  }
+
+  const removeAvatar = () => {
+    setAvatarKey('')
+    setAvatarUrl('')
+    setAvatarPreview('')
+    setAvatarError('')
   }
 
   const submit = async (e: React.FormEvent) => {
@@ -68,6 +115,7 @@ export function ProfileForm({ me, onSaved }: Props) {
         country: country.trim(),
         website: website.trim(),
         avatar_url: avatarUrl.trim(),
+        avatar_key: avatarKey,
         is_listed: isListed,
       }
       if (role !== 'influencer') body.company_name = companyName.trim()
@@ -139,9 +187,59 @@ export function ProfileForm({ me, onSaved }: Props) {
             </Field>
           )}
           {(role === 'owner' || role === 'influencer' || role === 'advertiser') && (
-            <Field label="Avatar image URL" htmlFor="pf-avatar" error={fields.avatar_url} hint="A public https:// link to a square photo.">
-              <Input id="pf-avatar" type="url" value={avatarUrl} onChange={(e) => setAvatarUrl(e.target.value)} placeholder="https://…" />
-            </Field>
+            <div className="rounded-xl border border-line p-4 sm:col-span-2">
+              <p className="text-sm font-medium text-ink">Profile photo</p>
+              <div className="mt-3 flex flex-wrap items-center gap-4">
+                <Avatar src={avatarPreview || undefined} name={displayName || fullName || 'User'} className="h-20 w-20 text-2xl" />
+                <div className="min-w-0 space-y-2">
+                  <input
+                    ref={avatarInputRef}
+                    id="pf-avatar-upload"
+                    type="file"
+                    accept={ACCEPTED_TYPES.join(',')}
+                    className="sr-only"
+                    onChange={onPickAvatar}
+                  />
+                  <div className="flex flex-wrap gap-2">
+                    <Button
+                      type="button"
+                      variant="outline"
+                      size="sm"
+                      loading={avatarUploading}
+                      icon={<ImagePlus className="h-4 w-4" />}
+                      onClick={() => avatarInputRef.current?.click()}
+                    >
+                      Upload photo
+                    </Button>
+                    {(avatarKey || avatarPreview || avatarUrl) && (
+                      <Button type="button" variant="ghost" size="sm" icon={<Trash2 className="h-3.5 w-3.5" />} onClick={removeAvatar}>
+                        Remove
+                      </Button>
+                    )}
+                  </div>
+                  <p className="text-xs leading-relaxed text-mute">
+                    JPEG, PNG or WebP, up to 8 MB. Stored privately and shown through a short-lived signed link.
+                  </p>
+                  {avatarError && <p className="text-xs font-medium text-red-600">{avatarError}</p>}
+                  {fields.avatar_key && <p className="text-xs font-medium text-red-600">{fields.avatar_key}</p>}
+                </div>
+              </div>
+              <div className="mt-4">
+                <Field label="Or use an external image URL" htmlFor="pf-avatar" error={fields.avatar_url} hint="Optional public https:// link to a square photo.">
+                  <Input
+                    id="pf-avatar"
+                    type="url"
+                    value={avatarUrl}
+                    onChange={(e) => {
+                      setAvatarUrl(e.target.value)
+                      setAvatarKey('')
+                      setAvatarPreview(e.target.value)
+                    }}
+                    placeholder="https://…"
+                  />
+                </Field>
+              </div>
+            </div>
           )}
         </div>
 

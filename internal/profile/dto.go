@@ -16,6 +16,7 @@ type Profile struct {
 	Country            string
 	Website            string
 	AvatarURL          string
+	AvatarKey          string
 	ContentCategories  []string
 	Languages          []string
 	CollaborationTypes []string
@@ -35,6 +36,7 @@ type DTO struct {
 	Country            string    `json:"country"`
 	Website            string    `json:"website"`
 	AvatarURL          string    `json:"avatar_url"`
+	AvatarKey          string    `json:"avatar_key,omitempty"`
 	ContentCategories  []string  `json:"content_categories"`
 	Languages          []string  `json:"languages"`
 	CollaborationTypes []string  `json:"collaboration_types"`
@@ -45,7 +47,7 @@ type DTO struct {
 	UpdatedAt          time.Time `json:"updated_at"`
 }
 
-func (p *Profile) ToDTO() DTO {
+func (p *Profile) ToDTO(sign func(string) string) DTO {
 	cats := p.ContentCategories
 	if cats == nil {
 		cats = []string{}
@@ -58,6 +60,12 @@ func (p *Profile) ToDTO() DTO {
 	if collabs == nil {
 		collabs = []string{}
 	}
+	avatar := p.AvatarURL
+	if p.AvatarKey != "" && sign != nil {
+		if signed := sign(p.AvatarKey); signed != "" {
+			avatar = signed
+		}
+	}
 	return DTO{
 		DisplayName:        p.DisplayName,
 		CompanyName:        p.CompanyName,
@@ -66,7 +74,8 @@ func (p *Profile) ToDTO() DTO {
 		State:              p.State,
 		Country:            p.Country,
 		Website:            p.Website,
-		AvatarURL:          p.AvatarURL,
+		AvatarURL:          avatar,
+		AvatarKey:          p.AvatarKey,
 		ContentCategories:  cats,
 		Languages:          langs,
 		CollaborationTypes: collabs,
@@ -96,6 +105,7 @@ type UpdateRequest struct {
 	Country            *string   `json:"country"`
 	Website            *string   `json:"website"`
 	AvatarURL          *string   `json:"avatar_url"`
+	AvatarKey          *string   `json:"avatar_key"`
 	ContentCategories  *[]string `json:"content_categories"`
 	Languages          *[]string `json:"languages"`
 	CollaborationTypes *[]string `json:"collaboration_types"`

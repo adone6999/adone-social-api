@@ -22,6 +22,7 @@ export interface Profile {
   country: string
   website: string
   avatar_url: string
+  avatar_key?: string
   content_categories: string[]
   languages: string[]
   collaboration_types: string[]
@@ -92,6 +93,8 @@ export interface Billboard {
   price_unit: string
   currency: string
   photo_urls: string[]
+  photo_keys?: string[]
+  legacy_photo_urls?: string[]
   is_active: boolean
   created_at: string
   updated_at: string
@@ -118,6 +121,7 @@ export interface BillboardInput {
   price_max: number | null
   price_unit: string
   photo_urls: string[]
+  photo_keys?: string[]
   is_active: boolean
 }
 
@@ -202,6 +206,40 @@ export interface SocialStatus {
   instagram_configured: boolean
   youtube_configured: boolean
   accounts: SocialAccount[]
+  consent_version: string
+  consents: Record<string, boolean>
+}
+
+export interface UploadResponse {
+  key: string
+  url: string
+  expires_in: number
+  content_type: string
+  size: number
+}
+
+export interface GeoAddress {
+  road: string
+  neighbourhood: string
+  suburb: string
+  city: string
+  town: string
+  village: string
+  county: string
+  state: string
+  postcode: string
+  country: string
+}
+
+export interface GeoResult {
+  place_id: number
+  display_name: string
+  lat: number
+  lon: number
+  address: GeoAddress
+  city: string
+  state: string
+  postcode: string
 }
 
 export interface PageMeta {
@@ -241,6 +279,7 @@ export interface AdminProfile {
   country: string
   website: string
   avatar_url: string
+  avatar_key?: string
   content_categories: string[]
   languages: string[]
   collaboration_types: string[]
@@ -250,6 +289,35 @@ export interface AdminProfile {
   is_listed: boolean
   created_at: string
   updated_at: string
+}
+
+export interface AdminUserUpdate {
+  full_name?: string
+  username?: string
+  email?: string
+  phone?: string
+  role?: Role
+  status?: string
+  password?: string
+}
+
+export interface AdminProfileUpdate {
+  display_name?: string
+  company_name?: string
+  bio?: string
+  city?: string
+  state?: string
+  country?: string
+  website?: string
+  avatar_url?: string
+  avatar_key?: string
+  content_categories?: string[]
+  languages?: string[]
+  collaboration_types?: string[]
+  rate_min?: number
+  rate_max?: number
+  industry?: string
+  is_listed?: boolean
 }
 
 export interface AdminSnapshot {

@@ -19,16 +19,27 @@ import (
 
 	"github.com/adone/adone-social-api/internal/billboard"
 	"github.com/adone/adone-social-api/internal/catalog"
+	"github.com/adone/adone-social-api/internal/media"
 	"github.com/adone/adone-social-api/pkg/response"
 )
 
 type Service struct {
 	pool      *pgxpool.Pool
 	billboard *billboard.Service
+	signer    *media.Signer
 }
 
-func NewService(pool *pgxpool.Pool, bb *billboard.Service) *Service {
-	return &Service{pool: pool, billboard: bb}
+func NewService(pool *pgxpool.Pool, bb *billboard.Service, signer *media.Signer) *Service {
+	return &Service{pool: pool, billboard: bb, signer: signer}
+}
+
+func (s *Service) avatarURL(legacy, key string) string {
+	if key != "" {
+		if signed := s.signer.Sign(key); signed != "" {
+			return signed
+		}
+	}
+	return legacy
 }
 
 type SocialPublic struct {
@@ -178,7 +189,7 @@ func (s *Service) ListInfluencers(ctx context.Context, f InfluencerFilter) (*Inf
 	limitPos := len(args) - 1
 	offsetPos := len(args)
 	rows, err := s.pool.Query(ctx, `SELECT u.id, u.uuid::text, u.full_name, p.display_name, p.bio, p.city, p.state,
-		p.avatar_url, p.content_categories, p.languages, p.collaboration_types, p.rate_min, p.rate_max, u.created_at
+		p.avatar_url, p.avatar_key, p.content_categories, p.languages, p.collaboration_types, p.rate_min, p.rate_max, u.created_at
 		FROM social_users u JOIN social_profiles p ON p.user_id=u.id
 		WHERE `+whereSQL+` ORDER BY `+order+` LIMIT $`+fmt.Sprint(limitPos)+` OFFSET $`+fmt.Sprint(offsetPos), args...)
 	if err != nil {
@@ -193,13 +204,13 @@ func (s *Service) ListInfluencers(ctx context.Context, f InfluencerFilter) (*Inf
 	var ids []int64
 	for rows.Next() {
 		var r rowRec
-		var avatar string
+		var avatar, avatarKey string
 		if err := rows.Scan(&r.id, &r.card.UUID, &r.card.FullName, &r.card.DisplayName, &r.card.Bio,
-			&r.card.City, &r.card.State, &avatar, &r.card.ContentCategories, &r.card.Languages,
+			&r.card.City, &r.card.State, &avatar, &avatarKey, &r.card.ContentCategories, &r.card.Languages,
 			&r.card.CollaborationTypes, &r.card.RateMin, &r.card.RateMax, &r.card.CreatedAt); err != nil {
 			return nil, err
 		}
-		r.card.AvatarURL = avatar
+		r.card.AvatarURL = s.avatarURL(avatar, avatarKey)
 		if r.card.DisplayName == "" {
 			r.card.DisplayName = r.card.FullName
 		}
@@ -284,13 +295,14 @@ var ErrNotFound = errors.New("discover: not found")
 func (s *Service) PublicProfile(ctx context.Context, uuid string) (*PublicProfile, error) {
 	var p PublicProfile
 	var userID int64
+	var avatarKey string
 	err := s.pool.QueryRow(ctx, `SELECT u.id, u.uuid::text, u.role, u.full_name, p.display_name, p.company_name,
-		p.bio, p.city, p.state, p.country, p.website, p.avatar_url, p.content_categories, p.languages,
+		p.bio, p.city, p.state, p.country, p.website, p.avatar_url, p.avatar_key, p.content_categories, p.languages,
 		p.collaboration_types, p.rate_min, p.rate_max, p.industry, p.is_listed, u.created_at
 		FROM social_users u JOIN social_profiles p ON p.user_id=u.id
 		WHERE u.uuid=$1 AND u.status='active'`, uuid).Scan(
 		&userID, &p.UUID, &p.Role, &p.FullName, &p.DisplayName, &p.CompanyName,
-		&p.Bio, &p.City, &p.State, &p.Country, &p.Website, &p.AvatarURL, &p.ContentCategories,
+		&p.Bio, &p.City, &p.State, &p.Country, &p.Website, &p.AvatarURL, &avatarKey, &p.ContentCategories,
 		&p.Languages, &p.CollaborationTypes, &p.RateMin, &p.RateMax, &p.Industry, &p.IsListed, &p.CreatedAt)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return nil, ErrNotFound
@@ -298,6 +310,7 @@ func (s *Service) PublicProfile(ctx context.Context, uuid string) (*PublicProfil
 	if err != nil {
 		return nil, err
 	}
+	p.AvatarURL = s.avatarURL(p.AvatarURL, avatarKey)
 	if p.DisplayName == "" {
 		p.DisplayName = p.FullName
 	}

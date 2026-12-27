@@ -13,7 +13,6 @@ import (
 
 	"golang.org/x/crypto/bcrypt"
 
-	"github.com/adone/adone-social-api/internal/catalog"
 	"github.com/adone/adone-social-api/internal/config"
 	"github.com/adone/adone-social-api/pkg/mail"
 	"github.com/adone/adone-social-api/pkg/otp"
@@ -229,21 +228,15 @@ func (s *Service) RequestSignupOTP(ctx context.Context, req SignupRequest) (*OTP
 		fields["phone"] = "Enter a valid phone number with country code if outside India."
 	}
 	req.Role = strings.ToLower(strings.TrimSpace(req.Role))
-	if !catalog.HasOption(catalog.Roles, req.Role) {
-		fields["role"] = "Choose advertiser, space owner or influencer."
+	// Email OTP signup is for advertisers only. Owners and influencers sign up
+	// with a username and password; admins are bootstrapped from the server env.
+	if req.Role != "advertiser" {
+		fields["role"] = "Advertisers sign up with email verification. Space owners and influencers sign up with a username and password."
+	}
+	if req.Password != "" {
+		fields["password"] = "Advertisers sign in with an email code; passwords are not used."
 	}
 	pwHash := ""
-	if req.Password != "" {
-		if msg := validatePassword(req.Password); msg != "" {
-			fields["password"] = msg
-		} else {
-			h, err := bcrypt.GenerateFromPassword([]byte(req.Password), bcrypt.DefaultCost)
-			if err != nil {
-				return nil, fmt.Errorf("auth: hash password: %w", err)
-			}
-			pwHash = string(h)
-		}
-	}
 	req.City = strings.TrimSpace(req.City)
 	req.State = strings.TrimSpace(req.State)
 	if len(req.City) > 100 {
@@ -297,6 +290,9 @@ func (s *Service) RequestLoginOTP(ctx context.Context, rawEmail string) (*OTPReq
 	}
 	if err != nil {
 		return nil, err
+	}
+	if u.Role != "advertiser" {
+		return nil, &AppError{Status: http.StatusForbidden, Message: "This account signs in with a username and password."}
 	}
 	if u.Status != "active" {
 		return nil, &AppError{Status: http.StatusForbidden, Message: "This account is suspended. Contact support."}
@@ -445,6 +441,9 @@ func (s *Service) VerifyLoginOTP(ctx context.Context, req VerifyOTPRequest) (*Au
 	if err != nil {
 		return nil, err
 	}
+	if u.Role != "advertiser" {
+		return nil, &AppError{Status: http.StatusForbidden, Message: "This account signs in with a username and password."}
+	}
 	if u.Status != "active" {
 		return nil, &AppError{Status: http.StatusForbidden, Message: "This account is suspended. Contact support."}
 	}
@@ -476,7 +475,7 @@ func (s *Service) LoginPassword(ctx context.Context, req LoginPasswordRequest) (
 	if isEmail {
 		email := normalizeEmail(identifier)
 		if !validEmail(email) {
-			return nil, fieldErr(map[string]string{"identifier": "Enter a valid email address."})
+			return nil, fieldErr(map[string]string{"identifier": "Enter a valid username or email address."})
 		}
 		u, err = s.repo.ByEmail(ctx, email)
 	} else {
@@ -494,6 +493,15 @@ func (s *Service) LoginPassword(ctx context.Context, req LoginPasswordRequest) (
 	}
 	if err != nil {
 		return nil, err
+	}
+	// Advertisers are OTP-only; they never sign in with a password.
+	if u.Role == "advertiser" {
+		return nil, &AppError{Status: http.StatusForbidden, Message: "Advertisers sign in with an email verification code."}
+	}
+	// Owners, influencers and admins sign in with their username. Allow an
+	// admin to use their email if one is set on the account.
+	if isEmail && u.Role != "admin" {
+		return nil, fieldErr(map[string]string{"identifier": "Use your username to sign in."})
 	}
 	if err := bcrypt.CompareHashAndPassword([]byte(*u.PasswordHash), []byte(req.Password)); err != nil {
 		if isEmail {
