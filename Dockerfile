@@ -9,6 +9,12 @@ COPY web/package.json web/package-lock.json ./
 RUN npm ci --no-audit --no-fund
 
 COPY web/ ./
+# Map tiles are deploy configuration, not app code: the SPA has no public tile
+# fallback, so the container build supplies OpenStreetMap's tiles explicitly.
+ARG VITE_MAP_TILE_URL=https://tile.openstreetmap.org/{z}/{x}/{y}.png
+ARG VITE_MAP_ATTRIBUTION="© OpenStreetMap contributors"
+ENV VITE_MAP_TILE_URL=$VITE_MAP_TILE_URL
+ENV VITE_MAP_ATTRIBUTION=$VITE_MAP_ATTRIBUTION
 RUN npm run build
 
 # ---- Go build stage ------------------------------------------------------
