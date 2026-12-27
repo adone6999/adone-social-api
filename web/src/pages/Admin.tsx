@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from 'react'
-import { Navigate, useNavigate } from 'react-router-dom'
+import { Navigate, useNavigate } from 'react-router'
 import {
   Ban, Building2, Eye, LogOut, Megaphone, Pencil, RefreshCw, Search, ShieldCheck, Sparkles, Trash2, UserRound, UserCheck, Users, X,
 } from 'lucide-react'
@@ -225,7 +225,7 @@ export function Admin() {
 
   const handleSignOut = async () => {
     await signOut()
-    navigate('/', { replace: true })
+    navigate('/social', { replace: true })
   }
 
   const tabs: Array<{ id: TabId; label: string; icon: typeof Users }> = [

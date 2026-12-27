@@ -20,18 +20,22 @@ services:
     dockerContext: .
     healthCheckPath: /health
     autoDeploy: true
+    # Custom domains attached to this one service:
+    #   adoneads.in, www.adoneads.in, social.adoneads.in  -> merged frontend + API
+    #   social-api.adoneads.in                            -> API alias
+    # Render-managed TLS terminates HTTPS; the app redirects www to the apex
+    # and sends social.adoneads.in/ to /social.
     envVars:
       - key: APP_ENV
         value: production
       - key: PUBLIC_BASE_URL
         value: https://social-api.adoneads.in
-      # Browser URL of the frontend (GitHub Pages). Set to the exact site
-      # origin, or origin + subpath if hosted under github.io/<repo>.
+      # Browser origin of the merged frontend; OAuth callbacks land here.
       - key: APP_BASE_URL
-        sync: false
-      # Exact browser origin allowed to call the API (scheme + host, no path).
+        value: https://adoneads.in
+      # Browser origins allowed to call the API (scheme + host, no path).
       - key: CORS_ALLOWED_ORIGINS
-        sync: false
+        value: https://adoneads.in,https://www.adoneads.in,https://social.adoneads.in
       - key: AUTO_MIGRATE
         value: "true"
       - key: DATABASE_URL
@@ -94,4 +98,4 @@ services:
       - key: GEO_BASE_URL
         value: https://nominatim.openstreetmap.org
       - key: GEO_USER_AGENT
-        value: AdOneSocial/1.0 (https://social.adoneads.in)
+        value: AdOneSocial/1.0 (https://adoneads.in)

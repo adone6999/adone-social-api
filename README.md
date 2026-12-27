@@ -20,8 +20,7 @@ prefix, created by an embedded migration on boot.
 
 - **Backend:** Go 1.23, Gin, pgx/v5, port `8104`
 - **Database:** Supabase Postgres (or any Postgres 14+) — schema `social_*`
-- **Frontend:** React 18 + Vite 6 + TypeScript + Tailwind CSS 4; shipped in the
-  binary at `/` and as a static build on GitHub Pages (`social.adoneads.in`)
+- **Frontend:** the merged AdOne website + AdOne Social app (React 19 + react-router 7 + Vite 8 + TypeScript + Tailwind CSS 4), pre-rendered and served same-origin by this Go service at `https://adoneads.in` (and `https://social.adoneads.in` for AdOne Social)
 - **Media:** Backblaze B2 private bucket, short-lived signed URLs only
 - **Maps/geocoding:** Leaflet + OpenStreetMap tiles (build-time
   `VITE_MAP_TILE_URL`) and an authenticated backend Nominatim proxy
@@ -154,7 +153,7 @@ go run ./cmd/server          # :8104
 # terminal 2
 cd web
 npm install
-npm run dev                  # :5173, proxies /api and /health to :8104
+npm run dev                  # :5174, proxies /api and /health to :8104
 ```
 
 Build the SPA so the Go server serves it:
@@ -281,64 +280,59 @@ availability; testers listed on the consent screen can connect immediately.
 
 ---
 
-## Deploy: GitHub Pages frontend + Render API + Supabase DB
+## Deploy: one Render service for the merged frontend + API
 
-This repository root is the service (backend + `web/` frontend). The split
-deployment for production is:
+The whole product runs as **one Render Web Service** (Docker) plus Postgres:
 
-| Piece | Where it runs | URL example |
+| Piece | Where it runs | URL |
 |---|---|---|
-| React web app | GitHub Pages (static) | `https://social.adoneads.in` |
-| Go API | Render (Docker) | `https://social-api.adoneads.in` |
-| Postgres | Supabase | connection string in `DATABASE_URL` |
+| Marketing website + AdOne Social frontend + Go API | Render (Docker, one service) | `https://adoneads.in` |
+| AdOne Social entry on the same service | Render custom domain | `https://social.adoneads.in` (opens `/social`) |
+| API alias | Render custom domain | `https://social-api.adoneads.in` |
+| `www` redirect to apex | Render custom domain | `https://www.adoneads.in` → `https://adoneads.in` |
+| Postgres | Supabase (or any Postgres 14+) | `DATABASE_URL` |
 
-The Docker image can still serve the SPA from the backend (local/dev or a
-single-service deploy), but for GitHub Pages the SPA is built as a static site
-and calls the API cross-origin.
+The `Dockerfile` is multi-stage: Node builds the merged React app
+(`tsc`, Vite client build, SSR build, prerender of every marketing page), Go
+compiles a static binary, and the distroless image listens on `$PORT`. The Go
+server serves the pre-rendered pages, the SPA routes, and `/api/v1` from the
+same origin, so there is no separate static host and no GitHub Pages step.
 
-### 1. Build the static web app for GitHub Pages
+### 1. Custom domains and DNS
 
-The Vite build is configurable with two build-time variables:
+Attach all of these to the single Render service (`adoneads.in`,
+`www.adoneads.in`, `social.adoneads.in`, and the existing
+`social-api.adoneads.in` API alias):
 
-```sh
-cd web
-npm ci
-VITE_API_BASE_URL=https://social-api.adoneads.in \
-VITE_BASE_PATH=/ \
-npm run build
-```
+- Render → Service → **Settings → Custom Domains → Add Custom Domain**.
+  Render issues and renews the TLS certificate for each (Let's Encrypt) and
+  serves every hostname over HTTPS.
+- Render shows the exact DNS target for each hostname. In this deployment's
+  Hostinger DNS (nameservers `orbit.dns-parking.com` /
+  `horizon.dns-parking.com`):
+  - `adoneads.in` — replace the old GitHub Pages `A` records
+    (`185.199.108–111.153`) with the `A` record Render shows (or `ALIAS`/`CNAME`
+    flattening if offered), and remove any leftover GitHub `A`/`AAAA` records.
+  - `www.adoneads.in` — `CNAME` to the Render service hostname
+    (`<service>.onrender.com`) instead of `<user>.github.io`.
+  - `social.adoneads.in` — `CNAME` to the Render service hostname instead of
+    `<user>.github.io`.
+  - `social-api.adoneads.in` — keep the existing `CNAME` to the Render service
+    hostname.
+- Do **not** leave GitHub Pages DNS records in place: they would compete with
+  Render and can keep `http://adoneads.in` serving GitHub's 200 instead of
+  redirecting to HTTPS. Once Render shows the domains as **verified**, remove
+  GitHub Pages from both repositories (`Settings → Pages → None`, delete the
+  `CNAME` file / `gh-pages` branch if present).
 
-- `VITE_API_BASE_URL` — the Render API origin, no trailing slash. Leave empty
-  when the backend serves the SPA same-origin.
-- `VITE_BASE_PATH` — `/` for a custom domain / user site, or `/<repo-name>/`
-  for a GitHub Pages project site such as
-  `https://<user>.github.io/<repo-name>/`. It must match the URL path the site
-  is served from, and it controls asset paths, router basename and the
-  `404.html` SPA fallback.
-- The build writes `web/dist/`, including `404.html` (copy of `index.html`) so
-  deep links like `/discover` and `/profile/:uuid` work on refresh.
-- A copy of `web/.env.example` documents the same variables for
-  `.env.production`.
+The service itself adds defense in depth at the edge: `www.adoneads.in`
+301-redirects to the apex, `social.adoneads.in/` redirects to `/social`, and
+production responses carry HSTS plus the app's strict CSP.
 
-Publish `web/dist/` to a **public** GitHub repo (GitHub Pages on a private repo
-needs a paid GitHub plan):
+### 2. Deploy the service to Render
 
-- Repo `Settings → Pages → Deploy from a branch` (e.g. `main` / root, or
-  `gh-pages` branch), or use a GitHub Actions Pages workflow.
-- For a custom subdomain, add a `CNAME` file containing the hostname (e.g.
-  `social.adoneads.in`) and create a DNS `CNAME` record pointing `social` to
-  `<user>.github.io` (for an apex/root domain use the GitHub Pages A records
-  instead).
-- Do not upload `node_modules/`, source, or `.env` files — only the built
-  `dist/` contents.
-
-### 2. Deploy the API to Render
-
-The `Dockerfile` is multi-stage: Node builds the SPA, Go compiles a static
-binary, and the distroless image listens on `$PORT`. The API does not need the
-SPA at all when GitHub Pages hosts it.
-
-1. Render → **New → Web Service** → connect the GitHub repo.
+1. Render → **New → Web Service** → connect the GitHub repo
+   (`adone6999/adone-social-api`, or use `render.yaml` as a Blueprint).
 2. Settings:
    - **Root directory:** `.` (this repository root is the service; if used
      from the Ads_v3 monorepo, use `backends/adone-social-api`)
@@ -349,8 +343,8 @@ SPA at all when GitHub Pages hosts it.
    ```sh
    APP_ENV=production
    PUBLIC_BASE_URL=https://social-api.adoneads.in
-   APP_BASE_URL=https://social.adoneads.in
-   CORS_ALLOWED_ORIGINS=https://social.adoneads.in
+   APP_BASE_URL=https://adoneads.in
+   CORS_ALLOWED_ORIGINS=https://adoneads.in,https://www.adoneads.in,https://social.adoneads.in
    DATABASE_URL=postgresql://...          # Supabase Session/Transaction pooler, sslmode=require
    JWT_SECRET=<openssl rand -hex 32>
    OTP_PEPPER=<openssl rand -hex 32>
@@ -364,21 +358,30 @@ SPA at all when GitHub Pages hosts it.
    META_CONFIG_ID=...
    YOUTUBE_CLIENT_ID=...
    YOUTUBE_CLIENT_SECRET=...
+   B2_KEY_ID=...
+   B2_APP_KEY=...
+   B2_BUCKET=adone-test
+   B2_ENDPOINT=https://s3.us-east-005.backblazeb2.com
+   B2_REGION=us-east-005
+   B2_KEY_PREFIX=dev
    ```
    `ADMIN_USERNAME`/`ADMIN_PASSWORD` are paired: setting one without the other
    fails config validation. The admin is created once (username `admin` is
    reserved); later env changes do not overwrite its password. Change it via
    the account password endpoint if needed. Leave both unset to skip bootstrap.
-   `CORS_ALLOWED_ORIGINS` must be the exact browser origin of the GitHub Pages
-   site (scheme + host, no trailing slash, no path), otherwise the browser
-   blocks API calls. `APP_BASE_URL` is where OAuth callbacks redirect the
-   browser after connecting/disconnecting; it is the frontend origin.
+   `APP_BASE_URL` is where OAuth callbacks redirect the browser after
+   connecting/disconnecting (`https://adoneads.in` — the merged frontend);
+   `CORS_ALLOWED_ORIGINS` keeps direct API access from each public hostname
+   working. The production B2 bucket/key note in the repo root CLAUDE.md still
+   applies: this service is currently configured with bucket `adone-test` and
+   prefix `dev`.
 4. Deploy. Render terminates HTTPS and forwards to the container on `$PORT`.
-5. Add a custom domain `social-api.adoneads.in` in Render → Settings → Custom
-   Domains, then create the DNS record Render shows (CNAME to the
-   `<service>.onrender.com` hostname). Verify:
+5. Verify:
    ```sh
    curl -fsS https://social-api.adoneads.in/health
+   curl -fsSI http://adoneads.in | head -n 5        # 301/308 to https://adoneads.in/
+   curl -fsSI https://www.adoneads.in | head -n 5   # 301 to https://adoneads.in/
+   curl -fsSI https://adoneads.in | head -n 12      # HSTS + CSP headers
    ```
 
 `render.yaml` in this folder mirrors these settings for Blueprint use (Render
@@ -389,11 +392,15 @@ steps above).
 
 ```sh
 curl -fsS https://social-api.adoneads.in/health
-# {"ok":true,"db":true,"env":"production","instagram":true,"youtube":true}
+# {"ok":true,"db":true,"env":"production","instagram":true,"youtube":true,"b2":true}
 ```
 
-Open the site, sign up with a real email address (OTP arrives by email), add a
-billboard as an owner, or connect Instagram/YouTube as an influencer.
+Check that every legacy URL still renders: `/`, `/advertisers`, `/site-owners`,
+`/about`, `/contact`, `/legal`, `/privacy-policy`, `/privacy-policy.html`,
+`/terms-of-service.html`, `/data-deletion.html`, `/account/delete`,
+`/account/delete.html`, and `/social`. Open the site, sign up as an advertiser
+with a real email address (OTP arrives by email), sign in as an owner to add a
+billboard, or connect Instagram/YouTube as an influencer.
 
 ---
 
@@ -526,22 +533,28 @@ adone-social-api/
 - **Migrations:** `internal/database/sql/*.sql` are embedded and applied in
   order, recorded in `social_schema_migrations`. Auto-migrate can be disabled
   with `AUTO_MIGRATE=false` and run once with `AUTO_MIGRATE=true` on deploy.
-- **SPA routing:** any non-`/api` GET that is not a static file returns
-  `web/dist/index.html`, so deep links like `/discover`, `/billboard/:uuid` and
-  `/profile/:uuid` work on refresh.
-- **CSP:** the Go server sets a strict Content-Security-Policy for the SPA and
-  `web/index.html` carries the same policy as a meta tag for GitHub Pages
-  (`img-src` allows `https:` for signed B2 URLs, OSM tiles and platform avatars;
-  scripts are self-only). If you add third-party scripts or embeds, update both
-  `securityHeaders()` in `cmd/server/main.go` and the meta tag.
+- **SPA routing:** pre-rendered marketing pages are served from their static
+  `dist/<path>/index.html` / `<path>.html` files. Any other non-`/api` GET
+  returns `web/dist/index.html`, so SPA deep links like `/discover`,
+  `/billboard/:uuid`, `/profile/:uuid`, `/dashboard` and `/admin` work on
+  refresh. Legacy `.html` URLs and `/account/delete` keep rendering the same
+  page.
+- **CSP:** the Go server sets a strict Content-Security-Policy for the merged
+  site (`img-src` allows `https:` for signed B2 URLs, OSM tiles and platform
+  avatars; scripts are self-only; `connect-src` lists the API origins for the
+  account-deletion flow). There is no meta-tag copy anymore because the Go
+  server is the only host. If you add third-party scripts or embeds, update
+  `securityHeaders()` in `cmd/server/main.go`.
 - **Maps:** `web` reads `VITE_MAP_TILE_URL` at build time; app code has no public
-  tile fallback. Build/deploy scripts set it (OpenStreetMap tiles with an
-  identifying User-Agent) for production Pages builds. Without it the map shows
-  exact coordinates and address on a marker-only canvas.
+  tile fallback. The Dockerfile build supplies OpenStreetMap tiles with an
+  identifying attribution; Leaflet is lazy-loaded in the browser so it never
+  runs during pre-rendering. Without a tile URL the map shows exact coordinates
+  and address on a marker-only canvas.
 - **Health check semantics:** `/health` returns 503 if the database ping fails,
   so Render will not route traffic to an instance that cannot read Postgres.
 - **Admin bootstrap:** `ADMIN_USERNAME`/`ADMIN_PASSWORD` create the single
   admin account on first boot if none exists. Admin logs in with username +
   password at the normal login screen and lands on `/admin`.
-- **Legal pages:** linked to the main AdOne site at `https://adoneads.in/`
-  (`/privacy-policy`, `/terms-of-service`, `/data-deletion`).
+- **Legal pages:** the merged frontend serves `/privacy-policy`,
+  `/terms-of-service`, `/data-deletion`, `/cookie-policy` and `/legal` on the
+  same origin, so AdOne Social links use internal routes.

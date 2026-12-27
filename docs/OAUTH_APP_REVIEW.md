@@ -9,7 +9,7 @@ review.
 ## 1. Product summary (copy for review forms)
 
 - **App name:** AdOne Social
-- **Website:** https://social.adoneads.in
+- **Website:** https://adoneads.in/social (main site: https://adoneads.in)
 - **API / OAuth callback host:** https://social-api.adoneads.in
 - **Company:** AdOne (India)
 - **Purpose:** A B2B out-of-home advertising marketplace. Creators connect
@@ -27,7 +27,7 @@ review.
 
 ## 2. Consent flow (already implemented)
 
-1. Influencer signs in at https://social.adoneads.in and opens
+1. Influencer signs in at https://adoneads.in/social and opens
    Dashboard → Social accounts.
 2. Before connecting, the UI lists exactly what will be read for that platform
    and requires an explicit checkbox:
@@ -75,7 +75,7 @@ the audit log.
 - **Use case:** Display verified creator metrics to advertisers on a B2B
   marketplace; read-only, no posting or management.
 - **Screencast steps (30–60 s):**
-  1. Open https://social.adoneads.in, sign in as an influencer.
+  1. Open https://adoneads.in/social, sign in as an influencer.
   2. Open Dashboard → Social accounts. Show the consent checkbox and the list
      of data read.
   3. Tick consent, click **Agree and connect Instagram**, approve on the Meta

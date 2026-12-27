@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react'
-import { Link } from 'react-router-dom'
+import { Link } from 'react-router'
 import {
   ArrowRight, BadgeCheck, Building2, Compass, LogIn, MapPin, Megaphone, ShieldCheck, Sparkles, UserPlus, Users,
 } from 'lucide-react'

@@ -1,5 +1,7 @@
 import { useCallback, useEffect, useState } from 'react'
-import { BadgeCheck, ExternalLink, Instagram, Link2, RefreshCw, Unlink, Youtube } from 'lucide-react'
+import { Link } from 'react-router'
+import { BadgeCheck, ExternalLink, Link2, RefreshCw, Unlink } from 'lucide-react'
+import { InstagramIcon, YouTubeIcon } from './BrandIcons'
 import { api, ApiError } from '../lib/api'
 import type { SocialAccount, SocialStatus } from '../lib/types'
 import { Alert, Badge, Button, Card, Spinner } from './ui'
@@ -181,8 +183,8 @@ export function SocialPanel() {
   const configured = (platform: 'instagram' | 'youtube') => platform === 'youtube' ? Boolean(status?.youtube_configured) : Boolean(status?.instagram_configured)
 
   const platforms = [
-    { id: 'instagram' as const, label: 'Instagram', icon: Instagram, colour: 'text-pink-600', desc: 'Show verified followers, posts and account insights from your Instagram professional account.' },
-    { id: 'youtube' as const, label: 'YouTube', icon: Youtube, colour: 'text-red-600', desc: 'Show verified subscribers, total views, recent videos and YouTube Analytics.' },
+    { id: 'instagram' as const, label: 'Instagram', icon: InstagramIcon, colour: 'text-pink-600', desc: 'Show verified followers, posts and account insights from your Instagram professional account.' },
+    { id: 'youtube' as const, label: 'YouTube', icon: YouTubeIcon, colour: 'text-red-600', desc: 'Show verified subscribers, total views, recent videos and YouTube Analytics.' },
   ]
   const consentScopes: Record<'instagram' | 'youtube', string[]> = {
     instagram: [
@@ -298,14 +300,12 @@ export function SocialPanel() {
                   >
                     Agree and connect {pl.label}
                   </Button>
-                  <a
-                    href="https://adoneads.in/privacy-policy"
-                    target="_blank"
-                    rel="noreferrer"
+                  <Link
+                    to="/privacy-policy"
                     className="text-xs font-medium text-forest-700 hover:underline"
                   >
                     Privacy policy
-                  </a>
+                  </Link>
                 </div>
               </div>
             )}

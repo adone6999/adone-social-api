@@ -1,13 +1,14 @@
 import { useEffect, useState } from 'react'
-import { Link, useParams } from 'react-router-dom'
+import { Link, useParams } from 'react-router'
 import {
-  ArrowLeft, BadgeCheck, ExternalLink, Globe, Instagram, Languages, MapPin, Sparkles, Youtube, Briefcase,
+  ArrowLeft, BadgeCheck, ExternalLink, Globe, Languages, MapPin, Sparkles, Briefcase,
 } from 'lucide-react'
 import { api } from '../lib/api'
 import type { PublicProfile, SocialPublic } from '../lib/types'
 import { useCatalog } from '../context/CatalogContext'
 import { Avatar, Badge, Button, Card, EmptyState, Spinner } from '../components/ui'
 import { BillboardCard } from '../components/Cards'
+import { InstagramIcon, YouTubeIcon } from '../components/BrandIcons'
 import { PLATFORM_LABELS, ROLE_LABELS, formatNumber, rateLabel, timeAgo } from '../lib/format'
 
 function InstagramBody({ sp }: { sp: SocialPublic }) {
@@ -215,7 +216,7 @@ export function Profile() {
                     <Card key={sp.platform} className="p-5">
                       <div className="flex items-center justify-between gap-2">
                         <div className="flex items-center gap-2">
-                          {sp.platform === 'youtube' ? <Youtube className="h-5 w-5 text-red-600" aria-hidden /> : <Instagram className="h-5 w-5 text-pink-600" aria-hidden />}
+                          {sp.platform === 'youtube' ? <YouTubeIcon className="h-5 w-5 text-red-600" aria-hidden /> : <InstagramIcon className="h-5 w-5 text-pink-600" aria-hidden />}
                           <div>
                             <p className="text-sm font-semibold text-ink">{PLATFORM_LABELS[sp.platform] || sp.platform}</p>
                             <p className="text-xs text-mute">@{sp.username || sp.display_name}</p>
@@ -295,9 +296,9 @@ export function Profile() {
             <p className="mt-3 text-sm leading-relaxed text-body">
               AdOne connects advertisers, owners and creators — contact details stay private. Reach the AdOne team to start a conversation about this profile.
             </p>
-            <a href="https://adoneads.in/contact" target="_blank" rel="noreferrer" className="mt-4 inline-flex w-full items-center justify-center rounded-lg bg-forest-700 px-4 py-2 text-sm font-medium text-white hover:bg-forest-800">
+            <Link to="/contact" className="mt-4 inline-flex w-full items-center justify-center rounded-lg bg-forest-700 px-4 py-2 text-sm font-medium text-white hover:bg-forest-800">
               Contact AdOne
-            </a>
+            </Link>
           </Card>
         </aside>
       </div>

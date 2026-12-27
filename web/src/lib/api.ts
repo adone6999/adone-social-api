@@ -6,9 +6,9 @@ import type {
 
 const STORAGE_KEY = 'adone_social_auth'
 
-// Same-origin by default (backend serves the SPA or Vite proxies /api). For
-// GitHub Pages hosting set VITE_API_BASE_URL=https://social-api.adoneads.in
-// at build time; the backend must allow that origin via CORS_ALLOWED_ORIGINS.
+// Same-origin by default: the Go service serves the merged frontend and the
+// API together, and Vite proxies /api during development. VITE_API_BASE_URL
+// is only for a split deployment and must then be allowed in CORS_ALLOWED_ORIGINS.
 const API_BASE = (import.meta.env.VITE_API_BASE_URL || '').replace(/\/+$/, '')
 
 function apiUrl(path: string): string {

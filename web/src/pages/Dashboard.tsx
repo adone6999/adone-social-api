@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useState } from 'react'
-import { Link, Navigate, useLocation, useNavigate, useSearchParams } from 'react-router-dom'
+import { Link, Navigate, useLocation, useNavigate, useSearchParams } from 'react-router'
 import {
   Building2, CheckCircle2, Compass, ExternalLink, LayoutDashboard, LogOut, Megaphone,
   Pencil, Plus, Scale, Sparkles, Trash2, UserRound,
@@ -115,7 +115,7 @@ export function Dashboard() {
 
   const handleSignOut = async () => {
     await signOut()
-    navigate('/', { replace: true })
+    navigate('/social', { replace: true })
   }
 
   const tabs = useMemo(() => {

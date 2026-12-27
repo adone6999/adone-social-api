@@ -1,4 +1,4 @@
-import { Link } from 'react-router-dom'
+import { Link } from 'react-router'
 import { BadgeCheck, Check, MapPin, Plus, Ruler } from 'lucide-react'
 import type { Billboard, InfluencerCard } from '../lib/types'
 import { AVAILABILITY_LABELS, compactNumber, formatNumber, priceLabel, rateLabel } from '../lib/format'

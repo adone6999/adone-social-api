@@ -1,10 +1,24 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
-import L from 'leaflet'
-import 'leaflet/dist/leaflet.css'
+import type * as L from 'leaflet'
 import { LocateFixed, MapPin, Search } from 'lucide-react'
 import { api, ApiError } from '../lib/api'
 import type { GeoResult } from '../lib/types'
 import { Alert, Button, Input } from './ui'
+
+// Leaflet touches `window` at import time, which breaks server-side pre-rendering
+// of the marketing pages. It is loaded on demand in the browser instead; along
+// with its stylesheet it becomes a separate lazy chunk.
+type LeafletApi = typeof import('leaflet')
+let leafletPromise: Promise<LeafletApi> | null = null
+function loadLeaflet(): Promise<LeafletApi> {
+  if (!leafletPromise) {
+    leafletPromise = Promise.all([
+      import('leaflet'),
+      import('leaflet/dist/leaflet.css'),
+    ]).then(([mod]) => ((mod as unknown as { default?: LeafletApi }).default ?? mod) as LeafletApi)
+  }
+  return leafletPromise
+}
 
 // Tile configuration is build-time only. App code never falls back to a public
 // tile server; unset means a marker-only picker with no basemap.
@@ -14,7 +28,7 @@ const TILE_ATTRIBUTION = (import.meta.env.VITE_MAP_ATTRIBUTION || '© OpenStreet
 const DEFAULT_CENTER: [number, number] = [21.1466, 79.0882] // India
 const DEFAULT_ZOOM = 5
 
-function pinIcon(): L.DivIcon {
+function pinIcon(L: LeafletApi): L.DivIcon {
   return L.divIcon({
     className: 'adone-pin',
     html: '<div style="width:20px;height:20px;border-radius:9999px 9999px 9999px 0;transform:rotate(-45deg);background:#155833;border:2px solid #ffffff;box-shadow:0 2px 8px rgba(0,0,0,0.35)"></div>',
@@ -32,7 +46,7 @@ function parseCoord(lat: string, lng: string): [number, number] | null {
   return [la, ln]
 }
 
-function attachTiles(map: L.Map) {
+function attachTiles(L: LeafletApi, map: L.Map) {
   if (!TILE_URL) return
   L.tileLayer(TILE_URL, {
     maxZoom: 19,
@@ -58,6 +72,7 @@ export { placeAddress }
 
 export function LocationPicker({ latitude, longitude, onChange, onPlace }: LocationPickerProps) {
   const containerRef = useRef<HTMLDivElement | null>(null)
+  const leafletRef = useRef<LeafletApi | null>(null)
   const mapRef = useRef<L.Map | null>(null)
   const markerRef = useRef<L.Marker | null>(null)
   const onChangeRef = useRef(onChange)
@@ -86,9 +101,10 @@ export function LocationPicker({ latitude, longitude, onChange, onPlace }: Locat
 
   const placeMarker = useCallback((lat: number, lng: number, opts: { pan?: boolean; lookup?: boolean } = {}) => {
     const map = mapRef.current
-    if (!map) return
+    const L = leafletRef.current
+    if (!map || !L) return
     if (!markerRef.current) {
-      const marker = L.marker([lat, lng], { icon: pinIcon(), draggable: true })
+      const marker = L.marker([lat, lng], { icon: pinIcon(L), draggable: true })
         .addTo(map)
       marker.on('dragend', () => {
         const pos = marker.getLatLng()
@@ -105,33 +121,43 @@ export function LocationPicker({ latitude, longitude, onChange, onPlace }: Locat
 
   // Initialise the Leaflet map once per mount.
   useEffect(() => {
+    let cancelled = false
     const el = containerRef.current
     if (!el) return
-    const initial = parseCoord(latitude, longitude)
-    const map = L.map(el, {
-      center: initial || DEFAULT_CENTER,
-      zoom: initial ? 16 : DEFAULT_ZOOM,
-      zoomControl: true,
-      scrollWheelZoom: true,
-    })
-    mapRef.current = map
-    attachTiles(map)
-    map.on('click', (e: L.LeafletMouseEvent) => {
-      const lat = e.latlng.lat
-      const lng = e.latlng.lng
-      placeMarker(lat, lng, { lookup: true })
-      onChangeRef.current(lat.toFixed(6), lng.toFixed(6))
-    })
-    if (initial) {
-      placeMarker(initial[0], initial[1])
-    }
-    // Leaflet needs a size recalculation after the container lays out.
-    window.setTimeout(() => map.invalidateSize(), 0)
+    let map: L.Map | null = null
+    loadLeaflet()
+      .then((L) => {
+        if (cancelled) return
+        leafletRef.current = L
+        const initial = parseCoord(latitude, longitude)
+        map = L.map(el, {
+          center: initial || DEFAULT_CENTER,
+          zoom: initial ? 16 : DEFAULT_ZOOM,
+          zoomControl: true,
+          scrollWheelZoom: true,
+        })
+        mapRef.current = map
+        attachTiles(L, map)
+        map.on('click', (e: L.LeafletMouseEvent) => {
+          const lat = e.latlng.lat
+          const lng = e.latlng.lng
+          placeMarker(lat, lng, { lookup: true })
+          onChangeRef.current(lat.toFixed(6), lng.toFixed(6))
+        })
+        if (initial) {
+          placeMarker(initial[0], initial[1])
+        }
+        // Leaflet needs a size recalculation after the container lays out.
+        window.setTimeout(() => map?.invalidateSize(), 0)
+      })
+      .catch(() => { /* map unavailable */ })
     return () => {
+      cancelled = true
       reverseSeq.current++
       markerRef.current = null
       mapRef.current = null
-      map.remove()
+      leafletRef.current = null
+      if (map) map.remove()
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [])
@@ -258,18 +284,28 @@ export function LocationMap({ latitude, longitude, title, className = 'h-64' }: 
   const containerRef = useRef<HTMLDivElement | null>(null)
 
   useEffect(() => {
+    let cancelled = false
     const el = containerRef.current
     if (!el) return
-    const map = L.map(el, {
-      center: [latitude, longitude],
-      zoom: 16,
-      zoomControl: true,
-      scrollWheelZoom: false,
-    })
-    attachTiles(map)
-    L.marker([latitude, longitude], { icon: pinIcon(), title }).addTo(map)
-    window.setTimeout(() => map.invalidateSize(), 0)
-    return () => { map.remove() }
+    let map: L.Map | null = null
+    loadLeaflet()
+      .then((L) => {
+        if (cancelled) return
+        map = L.map(el, {
+          center: [latitude, longitude],
+          zoom: 16,
+          zoomControl: true,
+          scrollWheelZoom: false,
+        })
+        attachTiles(L, map)
+        L.marker([latitude, longitude], { icon: pinIcon(L), title }).addTo(map)
+        window.setTimeout(() => map?.invalidateSize(), 0)
+      })
+      .catch(() => { /* map unavailable */ })
+    return () => {
+      cancelled = true
+      if (map) map.remove()
+    }
   }, [latitude, longitude, title])
 
   return (

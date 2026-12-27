@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react'
-import { Link } from 'react-router-dom'
+import { Link } from 'react-router'
 import { Scale, Trash2, X } from 'lucide-react'
 import { api } from '../lib/api'
 import type { Billboard, PublicProfile } from '../lib/types'

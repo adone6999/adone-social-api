@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useState } from 'react'
-import { useSearchParams } from 'react-router-dom'
+import { useSearchParams } from 'react-router'
 import { Filter, Search, X } from 'lucide-react'
 import { api } from '../lib/api'
 import type { Billboard, InfluencerCard, PageMeta } from '../lib/types'

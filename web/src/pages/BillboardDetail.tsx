@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react'
-import { Link, useParams } from 'react-router-dom'
+import { Link, useParams } from 'react-router'
 import { ArrowLeft, Building2, Check, ExternalLink, MapPin, Plus, Ruler, Sun } from 'lucide-react'
 import { api } from '../lib/api'
 import type { Billboard } from '../lib/types'

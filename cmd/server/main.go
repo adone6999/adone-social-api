@@ -209,6 +209,7 @@ func main() {
 	}
 	router.Use(requestLogger(log))
 	router.Use(securityHeaders(cfg.IsProduction()))
+	router.Use(canonicalHostRedirect(cfg.IsProduction()))
 	router.MaxMultipartMemory = upload.MaxImageBytes
 
 	if len(cfg.CORSAllowedOrigins) > 0 {
@@ -384,8 +385,47 @@ func securityHeaders(production bool) gin.HandlerFunc {
 		if strings.HasPrefix(c.Request.URL.Path, "/api/") {
 			c.Header("Cache-Control", "no-store")
 		} else if c.Request.URL.Path != "/health" {
+			// The merged site calls its own API same-origin; the explicit origins
+			// keep direct API access and the account-deletion flow on adoneads.in
+			// (which talks to Fielders and Center) working under one policy.
 			c.Header("Content-Security-Policy",
-				"default-src 'self'; img-src 'self' data: blob: https:; style-src 'self' 'unsafe-inline'; script-src 'self'; connect-src 'self' https://social-api.adoneads.in; font-src 'self' data:; frame-ancestors 'none'; base-uri 'self'; form-action 'self'")
+				"default-src 'self'; img-src 'self' data: blob: https:; media-src 'self' blob: https:; style-src 'self' 'unsafe-inline'; script-src 'self'; connect-src 'self' https://social-api.adoneads.in https://fielders-api.adoneads.in https://center-api.adoneads.in; font-src 'self' data:; manifest-src 'self'; frame-ancestors 'none'; base-uri 'self'; form-action 'self'; object-src 'none'")
+		}
+		c.Next()
+	}
+}
+
+// canonicalHostRedirect keeps the public hostnames tidy at the application
+// edge, independent of DNS: www goes to the apex, and the old social hostname's
+// root opens AdOne Social rather than repeating the main marketing home page.
+func canonicalHostRedirect(production bool) gin.HandlerFunc {
+	return func(c *gin.Context) {
+		// Render terminates TLS and redirects HTTP to HTTPS itself; this is a
+		// second lock in case a proxy forwards plain HTTP to the container.
+		if production && strings.EqualFold(c.GetHeader("X-Forwarded-Proto"), "http") {
+			c.Redirect(http.StatusPermanentRedirect, "https://"+c.Request.Host+c.Request.URL.RequestURI())
+			c.Abort()
+			return
+		}
+		host := strings.ToLower(c.Request.Host)
+		if i := strings.IndexByte(host, ':'); i >= 0 {
+			host = host[:i]
+		}
+		switch host {
+		case "www.adoneads.in":
+			c.Redirect(http.StatusMovedPermanently, "https://adoneads.in"+c.Request.URL.RequestURI())
+			c.Abort()
+			return
+		case "social.adoneads.in":
+			if c.Request.URL.Path == "/" {
+				target := "/social"
+				if q := c.Request.URL.RawQuery; q != "" {
+					target += "?" + q
+				}
+				c.Redirect(http.StatusFound, target)
+				c.Abort()
+				return
+			}
 		}
 		c.Next()
 	}
@@ -408,12 +448,35 @@ func spaHandler(webDist string) gin.HandlerFunc {
 			full := filepath.Join(webDist, filepath.FromSlash(strings.TrimPrefix(clean, "/")))
 			// Defense in depth: only serve files inside webDist.
 			if rel, err := filepath.Rel(webDist, full); err == nil && !strings.HasPrefix(rel, "..") {
-				if st, err := os.Stat(full); err == nil && !st.IsDir() {
-					if strings.HasPrefix(strings.TrimPrefix(clean, "/"), "assets/") {
-						c.Header("Cache-Control", "public, max-age=31536000, immutable")
+				if st, err := os.Stat(full); err == nil {
+					if st.IsDir() {
+						// Pre-rendered pages include <path>/index.html as well as
+						// <path>.html, so pretty URLs keep their static HTML.
+						dirIndex := filepath.Join(full, "index.html")
+						if ist, ierr := os.Stat(dirIndex); ierr == nil && !ist.IsDir() {
+							c.Header("Cache-Control", "no-cache")
+							c.File(dirIndex)
+							return
+						}
+					} else {
+						if strings.HasPrefix(strings.TrimPrefix(clean, "/"), "assets/") {
+							c.Header("Cache-Control", "public, max-age=31536000, immutable")
+						} else if strings.HasSuffix(strings.ToLower(clean), ".html") {
+							c.Header("Cache-Control", "no-cache")
+						}
+						c.File(full)
+						return
 					}
-					c.File(full)
-					return
+				}
+				// A route with no directory but a matching pre-rendered file.
+				if legacy := full + ".html"; strings.HasSuffix(clean, "/") || !strings.HasSuffix(clean, ".html") {
+					if st, err := os.Stat(legacy); err == nil && !st.IsDir() {
+						if rel, err := filepath.Rel(webDist, legacy); err == nil && !strings.HasPrefix(rel, "..") {
+							c.Header("Cache-Control", "no-cache")
+							c.File(legacy)
+							return
+						}
+					}
 				}
 			}
 		}

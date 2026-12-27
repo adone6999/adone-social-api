@@ -128,7 +128,7 @@ func Load() (*Config, error) {
 		B2KeyPrefix:          strings.Trim(strings.TrimSpace(os.Getenv("B2_KEY_PREFIX")), "/"),
 		B2SignedURLTTL:       15 * time.Minute,
 		GeoBaseURL:           strings.TrimRight(strings.TrimSpace(env("GEO_BASE_URL", "https://nominatim.openstreetmap.org")), "/"),
-		GeoUserAgent:         env("GEO_USER_AGENT", "AdOneSocial/1.0 (https://social.adoneads.in)"),
+		GeoUserAgent:         env("GEO_USER_AGENT", "AdOneSocial/1.0 (https://adoneads.in)"),
 	}
 	if c.AppBaseURL == "" {
 		c.AppBaseURL = c.PublicBaseURL
@@ -194,7 +194,7 @@ func Load() (*Config, error) {
 			}
 		}
 	} else if !c.IsProduction() {
-		c.CORSAllowedOrigins = []string{"http://localhost:5173", "http://127.0.0.1:5173"}
+		c.CORSAllowedOrigins = []string{"http://localhost:5173", "http://127.0.0.1:5173", "http://localhost:5174", "http://127.0.0.1:5174"}
 	}
 	if v := strings.TrimSpace(os.Getenv("TRUSTED_PROXIES")); v != "" {
 		for _, p := range strings.Split(v, ",") {

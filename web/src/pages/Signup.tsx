@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from 'react'
-import { Link, useNavigate, useSearchParams } from 'react-router-dom'
+import { Link, useNavigate, useSearchParams } from 'react-router'
 import { Building2, Megaphone, Sparkles, Check } from 'lucide-react'
 import { api, ApiError } from '../lib/api'
 import { useAuth } from '../context/AuthContext'
@@ -196,9 +196,9 @@ export function Signup() {
 
               <div className="rounded-xl bg-surface px-4 py-3 text-xs leading-relaxed text-mute">
                 By creating an account you agree to AdOne's{' '}
-                <a href="https://adoneads.in/terms-of-service" target="_blank" rel="noreferrer" className="font-medium text-forest-700 underline">Terms of Service</a>{' '}
+                <Link to="/terms-of-service" className="font-medium text-forest-700 underline">Terms of Service</Link>{' '}
                 and{' '}
-                <a href="https://adoneads.in/privacy-policy" target="_blank" rel="noreferrer" className="font-medium text-forest-700 underline">Privacy Policy</a>.
+                <Link to="/privacy-policy" className="font-medium text-forest-700 underline">Privacy Policy</Link>.
               </div>
 
               <Button type="submit" size="lg" className="w-full" loading={busy}>

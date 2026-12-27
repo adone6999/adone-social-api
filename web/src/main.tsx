@@ -1,19 +1,19 @@
 import { StrictMode } from 'react'
-import { createRoot } from 'react-dom/client'
-import { BrowserRouter } from 'react-router-dom'
-import App from './App'
+import { createRoot, hydrateRoot } from 'react-dom/client'
+import { BrowserRouter } from 'react-router'
+import '@fontsource-variable/inter'
+import './index.css'
+import { App } from './App'
 import { AuthProvider } from './context/AuthContext'
 import { CatalogProvider } from './context/CatalogContext'
 import { CompareProvider } from './context/CompareContext'
-import './index.css'
+import { getStoredAuth } from './lib/api'
+import { canonicalPath } from './website/sitemap'
 
-// Vite's BASE_URL is "/" for a root deploy and "/repo/" for a GitHub Pages
-// project path. React Router needs the basename without a trailing slash.
-const routerBase = import.meta.env.BASE_URL === '/' ? '/' : import.meta.env.BASE_URL.replace(/\/$/, '')
-
-createRoot(document.getElementById('root')!).render(
+const container = document.getElementById('root')!
+const app = (
   <StrictMode>
-    <BrowserRouter basename={routerBase}>
+    <BrowserRouter>
       <AuthProvider>
         <CatalogProvider>
           <CompareProvider>
@@ -22,5 +22,16 @@ createRoot(document.getElementById('root')!).render(
         </CatalogProvider>
       </AuthProvider>
     </BrowserRouter>
-  </StrictMode>,
+  </StrictMode>
 )
+
+// Pre-rendered marketing pages are hydrated when they match the route. A
+// signed-in visitor gets a fresh render so the header's auth state matches the
+// client immediately, and any SPA fallback (social routes) renders fresh too.
+const rendered = container.dataset.rendered
+if (rendered && rendered === canonicalPath(location.pathname) && !getStoredAuth()) {
+  hydrateRoot(container, app)
+} else {
+  container.textContent = ''
+  createRoot(container).render(app)
+}

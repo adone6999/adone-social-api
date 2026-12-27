@@ -1,9 +1,10 @@
 @import 'tailwindcss';
+@plugin '@tailwindcss/typography';
 
 @theme {
-  --font-sans: ui-sans-serif, system-ui, -apple-system, 'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif;
+  --font-sans: 'Inter Variable', ui-sans-serif, system-ui, -apple-system, 'Segoe UI', sans-serif;
 
-  /* Forest greens taken from the AdOne mark; lime is an accent. */
+  /* Forest greens, taken from the AdOne mark; lime is an accent, used sparingly. */
   --color-forest-50: #f0f7f2;
   --color-forest-100: #dcede1;
   --color-forest-200: #b9dbc4;
@@ -27,10 +28,10 @@
   --shadow-card: 0 1px 2px rgb(12 23 18 / 0.04), 0 8px 24px -12px rgb(12 23 18 / 0.12);
   --shadow-lift: 0 2px 4px rgb(12 23 18 / 0.04), 0 24px 48px -20px rgb(12 23 18 / 0.25);
 
-  --animate-rise: rise 0.5s cubic-bezier(0.2, 0.7, 0.2, 1) both;
+  --animate-rise: rise 0.7s cubic-bezier(0.2, 0.7, 0.2, 1) both;
 
   @keyframes rise {
-    from { opacity: 0; transform: translateY(12px); }
+    from { opacity: 0; transform: translateY(14px); }
     to { opacity: 1; transform: none; }
   }
 }
@@ -39,16 +40,25 @@
   html { scroll-behavior: smooth; }
   body {
     @apply bg-white font-sans text-body antialiased;
+    font-feature-settings: 'cv11', 'ss01';
   }
   h1, h2, h3, h4 { @apply text-ink; text-wrap: balance; }
   ::selection { background: var(--color-lime-soft); color: var(--color-forest-950); }
   :focus-visible { outline: 2px solid var(--color-forest-500); outline-offset: 3px; }
+  [id] { scroll-margin-top: 6rem; }
 }
 
 @utility container-page {
   @apply mx-auto w-full max-w-[76rem] px-4 sm:px-6 lg:px-8;
 }
 
+/* The faint grid used behind panels. */
+@utility bg-grid-dark {
+  background-image:
+    linear-gradient(to right, rgb(255 255 255 / 0.05) 1px, transparent 1px),
+    linear-gradient(to bottom, rgb(255 255 255 / 0.05) 1px, transparent 1px);
+  background-size: 48px 48px;
+}
 @utility bg-grid-light {
   background-image:
     linear-gradient(to right, rgb(12 23 18 / 0.045) 1px, transparent 1px),
@@ -56,9 +66,50 @@
   background-size: 48px 48px;
 }
 
-@utility bg-grid-dark {
-  background-image:
-    linear-gradient(to right, rgb(255 255 255 / 0.05) 1px, transparent 1px),
-    linear-gradient(to bottom, rgb(255 255 255 / 0.05) 1px, transparent 1px);
-  background-size: 48px 48px;
+/* ── Cursor follower (components/layout/CursorFollower.tsx) ──────────────── */
+.cursor-ring,
+.cursor-dot {
+  position: fixed;
+  top: 0;
+  left: 0;
+  z-index: 70;
+  pointer-events: none;
+  border-radius: 9999px;
+  opacity: 0;
+  will-change: transform;
+}
+:root[data-cursor='on'] .cursor-ring,
+:root[data-cursor='on'] .cursor-dot { opacity: 1; }
+
+.cursor-ring {
+  width: 2.25rem;
+  height: 2.25rem;
+  border: 1.5px solid rgb(28 110 63 / 0.45);
+  background: rgb(28 110 63 / 0);
+  transition: width 0.25s ease, height 0.25s ease, background-color 0.25s ease, border-color 0.25s ease, opacity 0.2s ease;
+}
+.cursor-ring[data-state='link'] {
+  width: 3.25rem;
+  height: 3.25rem;
+  border-color: rgb(28 110 63 / 0.25);
+  background: rgb(185 236 47 / 0.16);
+}
+.cursor-ring[data-state='text'] { opacity: 0 !important; }
+.cursor-ring[data-pressed='true'] { width: 1.6rem; height: 1.6rem; }
+.cursor-ring[data-dark='true'] { border-color: rgb(255 255 255 / 0.45); }
+.cursor-ring[data-dark='true'][data-state='link'] { border-color: rgb(185 236 47 / 0.5); background: rgb(185 236 47 / 0.14); }
+
+.cursor-dot {
+  width: 0.375rem;
+  height: 0.375rem;
+  background: var(--color-forest-600);
+  transition: width 0.2s ease, height 0.2s ease, opacity 0.2s ease, background-color 0.2s ease;
+}
+.cursor-dot[data-state='link'] { width: 0.5rem; height: 0.5rem; }
+.cursor-dot[data-state='text'] { opacity: 0 !important; }
+.cursor-dot[data-dark='true'] { background: var(--color-lime); }
+
+@media (prefers-reduced-motion: reduce) {
+  html { scroll-behavior: auto; }
+  *, *::before, *::after { animation-duration: 0.01ms !important; transition-duration: 0.01ms !important; }
 }
