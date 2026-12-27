@@ -309,21 +309,28 @@ Attach all of these to the single Render service (`adoneads.in`,
   serves every hostname over HTTPS.
 - Render shows the exact DNS target for each hostname. In this deployment's
   Hostinger DNS (nameservers `orbit.dns-parking.com` /
-  `horizon.dns-parking.com`):
-  - `adoneads.in` — replace the old GitHub Pages `A` records
-    (`185.199.108–111.153`) with the `A` record Render shows (or `ALIAS`/`CNAME`
-    flattening if offered), and remove any leftover GitHub `A`/`AAAA` records.
-  - `www.adoneads.in` — `CNAME` to the Render service hostname
-    (`<service>.onrender.com`) instead of `<user>.github.io`.
-  - `social.adoneads.in` — `CNAME` to the Render service hostname instead of
-    `<user>.github.io`.
-  - `social-api.adoneads.in` — keep the existing `CNAME` to the Render service
-    hostname.
+  `horizon.dns-parking.com`), the records for service
+  `adone-social-api.onrender.com` are:
+  - `adoneads.in` (`A`, host `@`) → `216.24.57.1`. Remove the old GitHub Pages
+    `A` records (`185.199.108–111.153`) and all `AAAA` records for the apex
+    (`64:ff9b::...` translated GitHub addresses) — Render uses IPv4 only.
+  - `www` (`CNAME`) → `adone-social-api.onrender.com` (replaces
+    `adone6999.github.io`). Render registers it as a redirect to the apex.
+  - `social` (`CNAME`) → `adone-social-api.onrender.com` (replaces
+    `adone6999.github.io`).
+  - `social-api` (`CNAME`) → `adone-social-api.onrender.com` (already set).
+  - Remove any other GitHub Pages records, and leave no `AAAA` records.
 - Do **not** leave GitHub Pages DNS records in place: they would compete with
   Render and can keep `http://adoneads.in` serving GitHub's 200 instead of
   redirecting to HTTPS. Once Render shows the domains as **verified**, remove
   GitHub Pages from both repositories (`Settings → Pages → None`, delete the
   `CNAME` file / `gh-pages` branch if present).
+- **Render custom-domain allowance:** the Hobby workspace includes 2 custom
+  domains; a third non-redirect domain (`social.adoneads.in` alongside
+  `adoneads.in` and `social-api.adoneads.in`) needs a payment method on the
+  Render account (Render charges $0.25/month for each extra domain) or one of
+  the other two hostnames must be retired. Certificates and HTTP→HTTPS
+  redirects are automatic once a domain is verified.
 
 The service itself adds defense in depth at the edge: `www.adoneads.in`
 301-redirects to the apex, `social.adoneads.in/` redirects to `/social`, and
