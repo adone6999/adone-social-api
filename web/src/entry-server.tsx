@@ -5,7 +5,9 @@ import { App } from './App'
 import { AuthProvider } from './context/AuthContext'
 import { CatalogProvider } from './context/CatalogContext'
 import { CompareProvider } from './context/CompareContext'
-import { legacyPaths, notFoundMeta, pageMeta, type PageMeta } from './website/sitemap'
+import { appShellMeta, legacyPaths, notFoundMeta, pageMeta, type PageMeta } from './website/sitemap'
+
+export const appShell = appShellMeta
 import { site } from './website/config/site'
 
 export function render(url: string) {

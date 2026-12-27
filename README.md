@@ -542,10 +542,11 @@ adone-social-api/
   with `AUTO_MIGRATE=false` and run once with `AUTO_MIGRATE=true` on deploy.
 - **SPA routing:** pre-rendered marketing pages are served from their static
   `dist/<path>/index.html` / `<path>.html` files. Any other non-`/api` GET
-  returns `web/dist/index.html`, so SPA deep links like `/discover`,
-  `/billboard/:uuid`, `/profile/:uuid`, `/dashboard` and `/admin` work on
-  refresh. Legacy `.html` URLs and `/account/delete` keep rendering the same
-  page.
+  returns `web/dist/app.html` (a clean client-rendered shell with no
+  pre-rendered homepage and no canonical URL), so SPA deep links like
+  `/discover`, `/login`, `/billboard/:uuid`, `/profile/:uuid`, `/dashboard`
+  and `/admin` work on refresh without flashing the marketing home page.
+  Legacy `.html` URLs and `/account/delete` keep rendering the same page.
 - **CSP:** the Go server sets a strict Content-Security-Policy for the merged
   site (`img-src` allows `https:` for signed B2 URLs, OSM tiles and platform
   avatars; scripts are self-only; `connect-src` lists the API origins for the

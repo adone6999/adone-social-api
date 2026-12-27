@@ -9,7 +9,7 @@ import { fileURLToPath, pathToFileURL } from 'node:url'
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..')
 const dist = path.join(root, 'dist')
 const template = fs.readFileSync(path.join(dist, 'index.html'), 'utf8')
-const { render, pages } = await import(pathToFileURL(path.join(root, 'dist-ssr', 'entry-server.js')).href)
+const { render, pages, appShell } = await import(pathToFileURL(path.join(root, 'dist-ssr', 'entry-server.js')).href)
 
 const esc = (s) => s.replace(/&/g, '&amp;').replace(/"/g, '&quot;').replace(/</g, '&lt;')
 const origin = new URL(pages.find((p) => p.path === '/').canonical).origin
@@ -47,6 +47,15 @@ for (const page of pages) {
   for (const file of page.files) write(file, html)
 }
 
+// Client-rendered routes (AdOne Social, dynamic detail URLs, unknown paths)
+// get a clean shell: no pre-rendered homepage body and no canonical URL.
+write(
+  'app.html',
+  template
+    .replace('<!--app-head-->', head(appShell))
+    .replace('<!--app-html-->', ''),
+)
+
 // Every indexable page at its canonical, pretty URL (the .html aliases stay
 // available but point their canonical tag at these).
 const sitemap = [
@@ -62,4 +71,4 @@ const sitemap = [
 write('sitemap.xml', sitemap)
 
 fs.rmSync(path.join(root, 'dist-ssr'), { recursive: true, force: true })
-console.log(`prerendered ${pages.length} pages`)
+console.log(`prerendered ${pages.length} pages + app shell`)

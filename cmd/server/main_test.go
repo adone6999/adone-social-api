@@ -16,6 +16,7 @@ func testWebDist(t *testing.T) string {
 	dir := t.TempDir()
 	files := map[string]string{
 		"index.html":                "ROOT",
+		"app.html":                  "SHELL",
 		"about/index.html":          "ABOUT",
 		"privacy-policy.html":       "POLICY",
 		"account/delete/index.html": "DELETE",
@@ -65,7 +66,10 @@ func TestSpaHandlerServesMergedSiteRoutes(t *testing.T) {
 		{"/about/", "ABOUT"},
 		{"/privacy-policy.html", "POLICY"},
 		{"/account/delete", "DELETE"},
-		{"/discover", "ROOT"}, // SPA route, rendered client-side
+		{"/discover", "SHELL"}, // SPA route, rendered client-side from the clean shell
+		{"/login", "SHELL"},
+		{"/billboard/abc", "SHELL"},
+		{"/not-a-page", "SHELL"},
 	}
 	for _, tc := range cases {
 		w := perform(r, http.MethodGet, tc.path, "adoneads.in")
@@ -114,7 +118,7 @@ func TestCanonicalHostRedirects(t *testing.T) {
 	}
 
 	deep := perform(r, http.MethodGet, "/login", "social.adoneads.in")
-	if deep.Code != http.StatusOK || deep.Body.String() != "ROOT" {
+	if deep.Code != http.StatusOK || deep.Body.String() != "SHELL" {
 		t.Fatalf("social deep link = %d %q", deep.Code, deep.Body.String())
 	}
 }

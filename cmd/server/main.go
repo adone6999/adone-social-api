@@ -433,6 +433,10 @@ func canonicalHostRedirect(production bool) gin.HandlerFunc {
 
 func spaHandler(webDist string) gin.HandlerFunc {
 	index := filepath.Join(webDist, "index.html")
+	// Client-rendered routes (social app pages, dynamic detail URLs, unknown
+	// paths) get an empty shell instead of the pre-rendered homepage, so the
+	// first paint is not the marketing home and its canonical tag is not "/".
+	shell := filepath.Join(webDist, "app.html")
 	return func(c *gin.Context) {
 		path := c.Request.URL.Path
 		if strings.HasPrefix(path, "/api/") {
@@ -480,11 +484,17 @@ func spaHandler(webDist string) gin.HandlerFunc {
 				}
 			}
 		}
-		if _, err := os.Stat(index); err != nil {
+		target := index
+		if clean != "/" {
+			if st, err := os.Stat(shell); err == nil && !st.IsDir() {
+				target = shell
+			}
+		}
+		if _, err := os.Stat(target); err != nil {
 			response.NotFound(c, "The web app has not been built yet (web/dist missing).")
 			return
 		}
 		c.Header("Cache-Control", "no-cache")
-		c.File(index)
+		c.File(target)
 	}
 }

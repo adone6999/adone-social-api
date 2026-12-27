@@ -64,6 +64,17 @@ export const notFoundMeta: PageMeta = {
   noindex: true,
 }
 
+// Shell for routes that are rendered on the client (AdOne Social app pages,
+// dynamic billboard/profile URLs and unknown paths). It has no pre-rendered
+// body and no canonical URL, so /login never points search engines at "/".
+export const appShellMeta: PageMeta = {
+  path: '/app-shell',
+  title: 'AdOne · Outdoor advertising, managed end to end',
+  description:
+    'Book hoardings, digital screens, transit and cinema advertising across India with AdOne, and discover billboards and creators on AdOne Social.',
+  noindex: true,
+}
+
 // Private app routes are not pre-rendered or included in the sitemap, but they
 // still get a sensible document title when navigated to on the client.
 const appMeta: Record<string, PageMeta> = {
