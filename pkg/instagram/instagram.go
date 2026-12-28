@@ -177,7 +177,30 @@ func (c *Client) AssignedAccounts(ctx context.Context, accessToken string) ([]As
 // GrantedPermissions reads the permissions Meta actually granted. Configured
 // scopes are only a request; storing them as granted would turn a metric into
 // a lie.
+//
+// A Unified Login token is a Business Integration System User Access Token, and
+// /me/permissions is documented for user tokens. When it fails or reports
+// nothing we fall back to /debug_token with an app access token, which reports
+// the token's granted scopes (including granular Instagram scopes).
 func (c *Client) GrantedPermissions(ctx context.Context, accessToken string) ([]string, error) {
+	perms, err := c.userPermissions(ctx, accessToken)
+	if err == nil && len(perms) > 0 {
+		return perms, nil
+	}
+	scopes, debugErr := c.debugTokenScopes(ctx, accessToken)
+	if debugErr == nil && len(scopes) > 0 {
+		return scopes, nil
+	}
+	if err != nil {
+		if debugErr != nil {
+			return nil, fmt.Errorf("instagram: permissions failed: %v; debug_token failed: %w", err, debugErr)
+		}
+		return nil, err
+	}
+	return perms, nil
+}
+
+func (c *Client) userPermissions(ctx context.Context, accessToken string) ([]string, error) {
 	q := url.Values{}
 	q.Set("access_token", accessToken)
 	var out struct {
@@ -189,14 +212,57 @@ func (c *Client) GrantedPermissions(ctx context.Context, accessToken string) ([]
 	if err := c.getGraph(ctx, "/me/permissions", q, &out); err != nil {
 		return nil, err
 	}
+	seen := map[string]struct{}{}
 	perms := make([]string, 0, len(out.Data))
 	for _, p := range out.Data {
-		if p.Status == "granted" && strings.HasPrefix(p.Permission, "instagram_") {
-			perms = append(perms, p.Permission)
+		if p.Status != "granted" || !strings.HasPrefix(p.Permission, "instagram_") {
+			continue
 		}
+		if _, ok := seen[p.Permission]; ok {
+			continue
+		}
+		seen[p.Permission] = struct{}{}
+		perms = append(perms, p.Permission)
 	}
 	sort.Strings(perms)
 	return perms, nil
+}
+
+func (c *Client) debugTokenScopes(ctx context.Context, accessToken string) ([]string, error) {
+	q := url.Values{}
+	q.Set("input_token", accessToken)
+	q.Set("access_token", c.cfg.AppID+"|"+c.cfg.AppSecret)
+	var out struct {
+		Data struct {
+			Scopes         []string `json:"scopes"`
+			GranularScopes []struct {
+				Scope string `json:"scope"`
+			} `json:"granular_scopes"`
+		} `json:"data"`
+	}
+	if err := c.getGraph(ctx, "/debug_token", q, &out); err != nil {
+		return nil, err
+	}
+	seen := map[string]struct{}{}
+	scopes := make([]string, 0)
+	add := func(s string) {
+		if !strings.HasPrefix(s, "instagram_") {
+			return
+		}
+		if _, ok := seen[s]; ok {
+			return
+		}
+		seen[s] = struct{}{}
+		scopes = append(scopes, s)
+	}
+	for _, s := range out.Data.Scopes {
+		add(s)
+	}
+	for _, g := range out.Data.GranularScopes {
+		add(g.Scope)
+	}
+	sort.Strings(scopes)
+	return scopes, nil
 }
 
 // Profile is the public identity of one connected Instagram account. Counts
@@ -299,6 +365,11 @@ func (c *Client) RecentMedia(ctx context.Context, accessToken, igUserID string, 
 
 // AccountInsights reads account-level metrics. Insights require
 // instagram_manage_insights (App Review); a refusal is an error, never zeros.
+//
+// Metrics do not all share one request shape: reach is returned as a daily
+// series, while profile_views requires metric_type=total_value. A combined
+// request is tried first, then each metric individually, with a total_value
+// retry, and successful results are merged into one `data` array.
 func (c *Client) AccountInsights(ctx context.Context, accessToken, igUserID string, metrics []string, period string) (json.RawMessage, error) {
 	if igUserID == "" {
 		return nil, errors.New("instagram: igUserID is required")
@@ -309,9 +380,54 @@ func (c *Client) AccountInsights(ctx context.Context, accessToken, igUserID stri
 	if period == "" {
 		period = "day"
 	}
+	combined, firstErr := c.insightsCall(ctx, accessToken, igUserID, strings.Join(metrics, ","), period, "")
+	if firstErr == nil {
+		return combined, nil
+	}
+	if len(metrics) == 1 {
+		if retry, err := c.insightsCall(ctx, accessToken, igUserID, metrics[0], period, "total_value"); err == nil {
+			return retry, nil
+		}
+		return nil, firstErr
+	}
+	merged := make([]json.RawMessage, 0, len(metrics))
+	failures := make([]string, 0)
+	for _, metric := range metrics {
+		raw, err := c.insightsCall(ctx, accessToken, igUserID, metric, period, "")
+		if err != nil {
+			raw, err = c.insightsCall(ctx, accessToken, igUserID, metric, period, "total_value")
+		}
+		if err != nil {
+			failures = append(failures, metric+": "+err.Error())
+			continue
+		}
+		var envelope struct {
+			Data []json.RawMessage `json:"data"`
+		}
+		if json.Unmarshal(raw, &envelope) == nil && len(envelope.Data) > 0 {
+			merged = append(merged, envelope.Data...)
+		}
+	}
+	if len(merged) == 0 {
+		if len(failures) > 0 {
+			return nil, errors.New("instagram: insights failed: " + strings.Join(failures, "; "))
+		}
+		return nil, firstErr
+	}
+	out, err := json.Marshal(map[string]any{"data": merged})
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *Client) insightsCall(ctx context.Context, accessToken, igUserID, metric, period, metricType string) (json.RawMessage, error) {
 	q := url.Values{}
-	q.Set("metric", strings.Join(metrics, ","))
+	q.Set("metric", metric)
 	q.Set("period", period)
+	if metricType != "" {
+		q.Set("metric_type", metricType)
+	}
 	q.Set("access_token", accessToken)
 	var raw json.RawMessage
 	if err := c.getGraph(ctx, "/"+url.PathEscape(igUserID)+"/insights", q, &raw); err != nil {

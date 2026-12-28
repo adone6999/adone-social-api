@@ -291,7 +291,8 @@ func (s *Service) connectInstagram(ctx context.Context, userID int64, code strin
 	if err != nil {
 		return err
 	}
-	if _, err := s.ig.SystemUser(ctx, tok.AccessToken); err != nil {
+	sysUser, err := s.ig.SystemUser(ctx, tok.AccessToken)
+	if err != nil {
 		return err
 	}
 	accounts, err := s.ig.AssignedAccounts(ctx, tok.AccessToken)
@@ -310,6 +311,14 @@ func (s *Service) connectInstagram(ctx context.Context, userID int64, code strin
 	if err != nil {
 		return err
 	}
+	// Meta's Unified Login guide recommends storing the client business id and
+	// the login configuration id alongside the token. They are kept in the
+	// profile metadata block so a later sync never loses them.
+	metaRaw, _ := json.Marshal(map[string]any{
+		"system_user_id":     sysUser.ID,
+		"client_business_id": sysUser.ClientBusinessID,
+		"config_id":          s.ig.ConfigID(),
+	})
 	upsert := UpsertAccount{
 		UserID:         userID,
 		Platform:       "instagram",
@@ -318,7 +327,7 @@ func (s *Service) connectInstagram(ctx context.Context, userID int64, code strin
 		Scopes:         scopes,
 		AccessCipher:   accessCipher,
 		Status:         "connected",
-		Profile:        json.RawMessage(`{}`),
+		Profile:        metaRaw,
 		Analytics:      json.RawMessage(`{}`),
 		Media:          json.RawMessage(`[]`),
 	}
@@ -491,12 +500,19 @@ func (s *Service) Disconnect(ctx context.Context, userID int64, platform string)
 	}
 	if platform == "youtube" && s.yt != nil {
 		// Best-effort revocation at Google; local deletion is the source of truth.
+		// Revoking the refresh token invalidates the whole grant; if we only
+		// hold an access token (a re-consent without refresh_token), revoke that.
+		var tokenPlain string
 		if len(acc.RefreshCipher) > 0 {
-			if plain, err := s.box.OpenString(acc.RefreshCipher); err == nil && plain != "" {
-				revokeCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
-				_ = s.yt.Revoke(revokeCtx, plain)
-				cancel()
-			}
+			tokenPlain, _ = s.box.OpenString(acc.RefreshCipher)
+		}
+		if tokenPlain == "" && len(acc.AccessCipher) > 0 {
+			tokenPlain, _ = s.box.OpenString(acc.AccessCipher)
+		}
+		if tokenPlain != "" {
+			revokeCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
+			_ = s.yt.Revoke(revokeCtx, tokenPlain)
+			cancel()
 		}
 	}
 	return s.repo.DeleteAccount(ctx, userID, platform)
@@ -538,12 +554,26 @@ func (s *Service) syncInstagram(ctx context.Context, acc *Account, accessToken s
 		"followers_count":     prof.Followers,
 		"follows_count":       prof.Follows,
 	}
+	// Carry forward token metadata written at connect time.
+	var existing map[string]any
+	if len(acc.Profile) > 0 && json.Unmarshal(acc.Profile, &existing) == nil {
+		for _, k := range []string{"system_user_id", "client_business_id", "config_id"} {
+			if v, ok := existing[k]; ok && v != "" {
+				profileMap[k] = v
+			}
+		}
+	}
 	profileRaw, _ := json.Marshal(profileMap)
 	mediaRaw, _ := json.Marshal(media)
 
 	analytics := map[string]any{}
 	metrics := map[string]any{}
-	if hasScope(scopes, "instagram_business_manage_insights") || hasScope(scopes, "instagram_manage_insights") {
+	// An empty scope list means Meta's permission lookup could not be read, not
+	// that access was denied: attempt the read and record the real outcome.
+	insightsAllowed := len(scopes) == 0 ||
+		hasScope(scopes, "instagram_business_manage_insights") ||
+		hasScope(scopes, "instagram_manage_insights")
+	if insightsAllowed {
 		raw, err := s.ig.AccountInsights(ctx, accessToken, acc.PlatformUserID, []string{"reach", "profile_views"}, "day")
 		if err != nil {
 			s.log.Info("instagram insights unavailable", "err", err)

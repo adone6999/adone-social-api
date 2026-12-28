@@ -87,10 +87,15 @@ prefix, created by an embedded migration on boot.
 - Owner (logged-in influencer) hits `GET /api/v1/social/connect/instagram`,
   which creates a single-use hashed state and returns the Meta consent URL.
 - Uses `META_APP_ID`, `META_APP_SECRET`, `META_CONFIG_ID` and redirect URI
-  `${PUBLIC_BASE_URL}/api/v1/social/instagram/callback`.
+  `${PUBLIC_BASE_URL}/api/v1/social/instagram/callback`. The configuration
+  requests read-only `instagram_basic` + `instagram_manage_insights`; the auth
+  URL itself carries `config_id` and no `scope` parameter.
 - Exchanges the code, reads the assigned professional Instagram account,
   profile fields (`followers_count`, `follows_count`, `media_count`, bio,
   website, profile picture), recent media and account insights.
+- Granted permissions come from `/me/permissions` with a `/debug_token`
+  fallback for Business Integration System User Access Tokens. The client
+  business id and `config_id` are stored in the account profile metadata.
 - Missing fields stay `null` — never `0`.
 
 **YouTube — Google OAuth 2.0**
@@ -234,37 +239,60 @@ Both providers redirect back to this service's callback, which finishes the
 exchange and then redirects the browser to `${APP_BASE_URL}/dashboard?tab=social&social=connected...`
 (`APP_BASE_URL` defaults to `PUBLIC_BASE_URL`).
 
-### Instagram (Meta)
+### Instagram (Meta) — Unified Login
 
-1. Create/choose an app at <https://developers.facebook.com/apps/>.
-2. Add the **Instagram** product and set up **API setup with Instagram login**
-   (Business login configuration).
-3. Request read-only permissions:
-   - `instagram_business_basic`
-   - `instagram_business_manage_insights`
-4. Add redirect URI **exactly**:
+Full submission pack, permission justifications, reviewer test steps, demo
+script and review assets: **[docs/OAUTH_APP_REVIEW.md](docs/OAUTH_APP_REVIEW.md)**.
+
+1. Create/choose an app at <https://developers.facebook.com/apps/> inside
+   AdOne's **Business portfolio**.
+2. Add **Facebook Login for Business** / the Instagram API with Unified Login
+   configuration. Configure a Login for Business configuration (`config_id`)
+   with read-only permissions:
+   - `instagram_basic`
+   - `instagram_manage_insights`
+3. Add redirect URI **exactly**:
    ```
    https://social-api.adoneads.in/api/v1/social/instagram/callback
    ```
-5. Copy the App ID, App Secret and the business login **Configuration ID**
-   into `META_APP_ID`, `META_APP_SECRET`, `META_CONFIG_ID`.
+4. Copy the App ID, App Secret and the configuration ID into
+   `META_APP_ID`, `META_APP_SECRET`, `META_CONFIG_ID`.
+5. Complete App Settings → Basic: 1024×1024 icon
+   (`docs/review-assets/meta-app-icon-1024.png`), app domains
+   `adoneads.in` and `social-api.adoneads.in`, privacy policy
+   `https://adoneads.in/privacy-policy`, terms
+   `https://adoneads.in/terms-of-service`, and data-deletion instructions
+   `https://adoneads.in/data-deletion`.
+6. Submit **App Review** for Advanced Access to both permissions, then switch
+   the app to **Live** mode.
 
 Notes:
-- The user signing in needs an **Instagram professional/creator account**
-  linked to a Facebook Page they manage, and must share that account in the
-  consent dialog.
-- Meta requires an app review and a screencast before these permissions work
-  for the general public. Until approved, only app testers/developers can
-  connect. Use the legal pages at `https://adoneads.in/privacy-policy`,
+- The user signing in needs an **Instagram professional account** (Business or
+  Creator) and must share that account in the consent dialog. The auth URL
+  carries `config_id`, not `scope` — the saved configuration is the authority
+  on requested permissions.
+- Until App Review approves both permissions, only app roles/testers can
+  connect. Test accounts are Instagram professional accounts invited as an
+  **Instagram Tester** and accepted from the Instagram app (Meta test users are
+  not supported for this flow).
+- Use the legal pages at `https://adoneads.in/privacy-policy`,
   `https://adoneads.in/terms-of-service`, `https://adoneads.in/data-deletion`
   and `https://adoneads.in/legal` in the review form.
 
 ### YouTube (Google)
 
+Full verification pack, scope justifications, demo script and review assets:
+**[docs/OAUTH_APP_REVIEW.md](docs/OAUTH_APP_REVIEW.md)**.
+
 1. In <https://console.cloud.google.com/> create/select a project.
 2. Enable **YouTube Data API v3** and **YouTube Analytics API**.
-3. OAuth consent screen: external, add your domain, publish to production.
-4. Scopes:
+3. Google Auth Platform → Branding: app name `AdOne`, support email
+   `info@adoneads.in`, 120×120 logo
+   (`docs/review-assets/google-oauth-logo-120.png`), homepage
+   `https://adoneads.in`, privacy policy
+   `https://adoneads.in/privacy-policy`, terms
+   `https://adoneads.in/terms-of-service`, authorized domain `adoneads.in`.
+4. Data Access scopes:
    - `https://www.googleapis.com/auth/youtube.readonly`
    - `https://www.googleapis.com/auth/yt-analytics.readonly`
    - `openid`, `profile`, `email`
@@ -274,8 +302,11 @@ Notes:
    https://social-api.adoneads.in/api/v1/social/youtube/callback
    ```
 6. Set `YOUTUBE_CLIENT_ID` and `YOUTUBE_CLIENT_SECRET`.
+7. Verify `adoneads.in` in Google Search Console, publish the app
+   (**External → In production**), record the demo video and submit for
+   **OAuth verification**.
 
-Google requires app verification for these restricted scopes before general
+Google requires verification for the two sensitive scopes before general
 availability; testers listed on the consent screen can connect immediately.
 
 ---
